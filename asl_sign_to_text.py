@@ -267,7 +267,9 @@ HTML = """<!DOCTYPE html>
         <div class="row">
           <input id="teachWord" type="text" style="flex:1;" placeholder="Teach Kerri's moving sign (e.g. HELLO, LOVE)">
           <button id="recBtn" onclick="recordSign()">Record Sign (1.5s)</button>
+          <button class="blue" id="speakRecBtn" onclick="speakAndRecordSign()">🎤 Speak &amp; Record Sign</button>
         </div>
+        <div class="status" id="teachStatus">Ready to teach a sign.</div>
         <div class="row">
           <label style="font-size:12px; color:#c9d1d9;"><input type="checkbox" id="signbartToggle" checked> Enable SignBart-ASL-100 (100 real ASL signs, CPU)</label>
         </div>
@@ -583,6 +585,46 @@ window.recordSign = async function() {
   const data = await (await fetch('/api/signs', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ word, seq: resampleSeq(captured, SEQ_LEN) }) })).json();
   savedSigns = data.signs; document.getElementById('signCount').textContent = savedSigns.length;
   document.getElementById('teachWord').value = '';
+  document.getElementById('teachStatus').textContent = `Saved sign '${word}'!`;
+};
+
+window.speakAndRecordSign = function() {
+  if (!camStream) { alert("Start Camera first!"); return; }
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) { alert("SpeechRecognition not available in this browser."); return; }
+  const st = document.getElementById('teachStatus');
+  st.textContent = "Listening & recording... speak the word while signing!";
+  recordingFrames = [];
+  const rec = new SR();
+  rec.lang = 'en-US';
+  rec.interimResults = false;
+  rec.maxAlternatives = 1;
+  let done = false;
+  const finish = async (spokenWord) => {
+    if (done) return;
+    done = true;
+    await new Promise(r => setTimeout(r, 900));
+    const captured = recordingFrames || [];
+    recordingFrames = null;
+    if (!spokenWord) { st.textContent = "Didn't catch a spoken word. Try again."; return; }
+    if (!captured.length) { st.textContent = "No hand detected while speaking. Try again."; return; }
+    document.getElementById('teachWord').value = spokenWord;
+    const data = await (await fetch('/api/signs', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ word: spokenWord, seq: resampleSeq(captured, SEQ_LEN) })
+    })).json();
+    savedSigns = data.signs;
+    document.getElementById('signCount').textContent = savedSigns.length;
+    st.textContent = `Saved sign '${spokenWord}'!`;
+  };
+  rec.onresult = (e) => {
+    const word = (e.results[0] && e.results[0][0] ? e.results[0][0].transcript : '').trim().toUpperCase();
+    finish(word);
+  };
+  rec.onerror = () => finish('');
+  setTimeout(() => { if (!done) { try { rec.stop(); } catch (_) {} finish(''); } }, 4500);
+  rec.start();
 };
 
 window.polishText = async function() {
