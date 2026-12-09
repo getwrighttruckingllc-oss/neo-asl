@@ -46,7 +46,9 @@ UDP_SOCK = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 
 try:
     from signbart_engine import SignBartEngine
-    SIGNBART = SignBartEngine(os.path.join(BASE_DIR, "models", "signbart_asl_100"))
+    _sb_2730 = os.path.join(BASE_DIR, "models", "signbart_asl_2730")
+    _sb_100 = os.path.join(BASE_DIR, "models", "signbart_asl_100")
+    SIGNBART = SignBartEngine(_sb_2730 if os.path.isdir(_sb_2730) else _sb_100)
 except Exception:
     SIGNBART = None
 
@@ -265,13 +267,16 @@ HTML = """<!DOCTYPE html>
       <div class="card hidden" id="panel-teach">
         <div class="title">Teach Personal Signs &amp; Search Dictionary</div>
         <div class="row">
-          <input id="teachWord" type="text" style="flex:1;" placeholder="Teach Kerri's moving sign (e.g. HELLO, LOVE)">
-          <button id="recBtn" onclick="recordSign()">Record Sign (3s)</button>
-          <button class="blue" id="speakRecBtn" onclick="speakAndRecordSign()">🎤 Speak &amp; Record Sign</button>
+          <button id="recBtn" onclick="toggleRecordSign()">Record Sign</button>
+          <button class="sec" id="dictateBtn" onclick="dictateWord()">🎤 Dictate Word</button>
+          <button class="blue" id="saveSignBtn" onclick="saveRecordedSign()">Save Sign</button>
         </div>
-        <div class="status" id="teachStatus">Ready to teach a sign.</div>
         <div class="row">
-          <label style="font-size:12px; color:#c9d1d9;"><input type="checkbox" id="signbartToggle" checked> Enable SignBart-ASL-100 (100 real ASL signs, CPU)</label>
+          <input id="teachWord" type="text" style="flex:1;" placeholder="Type word or click Dictate Word (e.g. HELLO, LOVE)">
+        </div>
+        <div class="status" id="teachStatus">1. Click Record Sign -> 2. Stop Recording -> 3. Type or Dictate Word -> 4. Save Sign</div>
+        <div class="row">
+          <label style="font-size:12px; color:#c9d1d9;"><input type="checkbox" id="signbartToggle" checked> Enable SignBart-ASL-2730 (2,730 real ASL signs, CPU)</label>
         </div>
         <div class="row">
           <label style="font-size:12px; color:#c9d1d9;"><input type="checkbox" id="starterToggle"> Enable built-in starter guesses (only when held steady)</label>
@@ -338,7 +343,7 @@ import { HandLandmarker, FaceLandmarker, FilesetResolver } from "https://cdn.jsd
 let handLandmarker = null, faceLandmarker = null;
 let savedSigns = [], frameBuffer = [];
 const SEQ_LEN = 16;
-let recordingFrames = null, lastWord = "", lastWordAt = 0;
+let recordingFrames = null, pendingSignFrames = [], lastWord = "", lastWordAt = 0;
 let starterCand = "", starterStreak = 0, prevWrist = null;
 let lastSbAt = 0, sbBusy = false;
 const FACE_BROW_IDX = [70,63,105,66,107,336,296,334,293,300];
@@ -575,57 +580,60 @@ window.undoLastSign = function() {
   parts.pop(); gb.value = parts.join(' ');
 };
 
-window.recordSign = async function() {
-  const word = document.getElementById('teachWord').value.trim().toUpperCase();
-  if (!word || !camStream) { alert("Start Camera and type a word first!"); return; }
-  document.getElementById('teachStatus').textContent = `Recording '${word}' (3s)...`;
-  recordingFrames = [];
-  await new Promise(r => setTimeout(r, 3000));
-  const captured = recordingFrames; recordingFrames = null;
-  if (!captured.length) return;
-  const data = await (await fetch('/api/signs', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ word, seq: resampleSeq(captured, SEQ_LEN) }) })).json();
-  savedSigns = data.signs; document.getElementById('signCount').textContent = savedSigns.length;
-  document.getElementById('teachWord').value = '';
-  document.getElementById('teachStatus').textContent = `Saved sign '${word}'!`;
+window.toggleRecordSign = function() {
+  const btn = document.getElementById('recBtn');
+  const st = document.getElementById('teachStatus');
+  if (recordingFrames === null) {
+    if (!camStream) { alert("Start Camera first!"); return; }
+    recordingFrames = [];
+    pendingSignFrames = [];
+    btn.textContent = "Stop Recording";
+    btn.className = "red";
+    st.textContent = "Recording sign... click Stop Recording when done.";
+  } else {
+    pendingSignFrames = recordingFrames.slice();
+    recordingFrames = null;
+    btn.textContent = "Record Sign";
+    btn.className = "";
+    st.textContent = `Captured ${pendingSignFrames.length} frames. Now type or dictate the word and click Save Sign.`;
+  }
 };
 
-window.speakAndRecordSign = function() {
-  if (!camStream) { alert("Start Camera first!"); return; }
+window.dictateWord = function() {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) { alert("SpeechRecognition not available in this browser."); return; }
   const st = document.getElementById('teachStatus');
-  st.textContent = "Listening & recording... speak the word while signing!";
-  recordingFrames = [];
+  st.textContent = "Listening... speak the word now.";
   const rec = new SR();
   rec.lang = 'en-US';
   rec.interimResults = false;
   rec.maxAlternatives = 1;
-  let done = false;
-  const finish = async (spokenWord) => {
-    if (done) return;
-    done = true;
-    await new Promise(r => setTimeout(r, 2500));
-    const captured = recordingFrames || [];
-    recordingFrames = null;
-    if (!spokenWord) { st.textContent = "Didn't catch a spoken word. Try again."; return; }
-    if (!captured.length) { st.textContent = "No hand detected while speaking. Try again."; return; }
-    document.getElementById('teachWord').value = spokenWord;
-    const data = await (await fetch('/api/signs', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({ word: spokenWord, seq: resampleSeq(captured, SEQ_LEN) })
-    })).json();
-    savedSigns = data.signs;
-    document.getElementById('signCount').textContent = savedSigns.length;
-    st.textContent = `Saved sign '${spokenWord}'!`;
-  };
   rec.onresult = (e) => {
     const word = (e.results[0] && e.results[0][0] ? e.results[0][0].transcript : '').trim().toUpperCase();
-    finish(word);
+    if (word) {
+      document.getElementById('teachWord').value = word;
+      st.textContent = `Dictated '${word}'. Click Save Sign to store it.`;
+    }
   };
-  rec.onerror = () => finish('');
-  setTimeout(() => { if (!done) { try { rec.stop(); } catch (_) {} finish(''); } }, 6500);
+  rec.onerror = () => { st.textContent = "Didn't catch a word. Try typing or clicking Dictate Word again."; };
   rec.start();
+};
+
+window.saveRecordedSign = async function() {
+  const word = document.getElementById('teachWord').value.trim().toUpperCase();
+  const st = document.getElementById('teachStatus');
+  if (!pendingSignFrames.length) { alert("Click Record Sign, do the sign, and click Stop Recording first!"); return; }
+  if (!word) { alert("Type a word or click Dictate Word first!"); return; }
+  const data = await (await fetch('/api/signs', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ word, seq: resampleSeq(pendingSignFrames, SEQ_LEN) })
+  })).json();
+  savedSigns = data.signs;
+  document.getElementById('signCount').textContent = savedSigns.length;
+  document.getElementById('teachWord').value = '';
+  pendingSignFrames = [];
+  st.textContent = `Saved sign '${word}'!`;
 };
 
 window.polishText = async function() {
