@@ -266,7 +266,7 @@ HTML = """<!DOCTYPE html>
         <div class="title">Teach Personal Signs &amp; Search Dictionary</div>
         <div class="row">
           <input id="teachWord" type="text" style="flex:1;" placeholder="Teach Kerri's moving sign (e.g. HELLO, LOVE)">
-          <button id="recBtn" onclick="recordSign()">Record Sign (1.5s)</button>
+          <button id="recBtn" onclick="recordSign()">Record Sign (3s)</button>
           <button class="blue" id="speakRecBtn" onclick="speakAndRecordSign()">🎤 Speak &amp; Record Sign</button>
         </div>
         <div class="status" id="teachStatus">Ready to teach a sign.</div>
@@ -578,8 +578,9 @@ window.undoLastSign = function() {
 window.recordSign = async function() {
   const word = document.getElementById('teachWord').value.trim().toUpperCase();
   if (!word || !camStream) { alert("Start Camera and type a word first!"); return; }
+  document.getElementById('teachStatus').textContent = `Recording '${word}' (3s)...`;
   recordingFrames = [];
-  await new Promise(r => setTimeout(r, 1500));
+  await new Promise(r => setTimeout(r, 3000));
   const captured = recordingFrames; recordingFrames = null;
   if (!captured.length) return;
   const data = await (await fetch('/api/signs', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ word, seq: resampleSeq(captured, SEQ_LEN) }) })).json();
@@ -603,7 +604,7 @@ window.speakAndRecordSign = function() {
   const finish = async (spokenWord) => {
     if (done) return;
     done = true;
-    await new Promise(r => setTimeout(r, 900));
+    await new Promise(r => setTimeout(r, 2500));
     const captured = recordingFrames || [];
     recordingFrames = null;
     if (!spokenWord) { st.textContent = "Didn't catch a spoken word. Try again."; return; }
@@ -623,7 +624,7 @@ window.speakAndRecordSign = function() {
     finish(word);
   };
   rec.onerror = () => finish('');
-  setTimeout(() => { if (!done) { try { rec.stop(); } catch (_) {} finish(''); } }, 4500);
+  setTimeout(() => { if (!done) { try { rec.stop(); } catch (_) {} finish(''); } }, 6500);
   rec.start();
 };
 
