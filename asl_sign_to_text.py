@@ -224,6 +224,7 @@ HTML = """<!DOCTYPE html>
     <button class="tab-btn" id="tab-teach" onclick="switchTab('teach')">2. Teach Signs</button>
     <button class="tab-btn" id="tab-calls" onclick="switchTab('calls')">3. Type &amp; Calls</button>
     <button class="tab-btn" id="tab-blender" onclick="switchTab('blender')">4. Blender 3D</button>
+    <button class="tab-btn" id="tab-avatar" onclick="switchTab('avatar')">5. Mirrored Avatar</button>
   </div>
 
   <div class="grid" id="mainGrid">
@@ -333,6 +334,18 @@ HTML = """<!DOCTYPE html>
         <textarea id="avatarGlossOut" rows="2" readonly style="margin-top:8px;" placeholder="ASL Gloss + [FACIAL_TAG] appears here..."></textarea>
         <div class="status" id="blenderStatus">Ready.</div>
       </div>
+
+      <div class="card hidden" id="panel-avatar">
+        <div class="title">Live Mirrored Pixar ASL Avatar</div>
+        <div class="row" style="margin-bottom:8px;">
+          <select id="avatarChar" onchange="loadAvatarImg()" style="flex:1;">
+            <option value="kerri">Kerri (Pixar)</option>
+            <option value="tom">Tom (Pixar)</option>
+          </select>
+        </div>
+        <canvas id="avatarCanvas" width="640" height="480" style="width:100%; border-radius:10px; background:#0d1117; border:1px solid #30363d; display:block;"></canvas>
+        <div class="status">Mirrors your hands, eyebrows, and mouth 1-to-1 in real time (0 extra GPU VRAM).</div>
+      </div>
     </div>
   </div>
 </div>
@@ -350,14 +363,75 @@ const FACE_BROW_IDX = [70,63,105,66,107,336,296,334,293,300];
 const FACE_MOUTH_IDX = [61,146,91,181,84,17,314,405,321,375,291,185,40,39,37,0,267,269,270,409,78,308,13,14];
 
 window.switchTab = function(name) {
-  ['write','teach','calls','blender'].forEach(t => {
+  ['write','teach','calls','blender','avatar'].forEach(t => {
     document.getElementById('tab-' + t).classList.toggle('active', t === name);
     document.getElementById('panel-' + t).classList.toggle('hidden', t !== name);
   });
-  const showCam = (name === 'write' || name === 'teach');
+  const showCam = (name === 'write' || name === 'teach' || name === 'avatar');
   document.getElementById('cameraPanel').classList.toggle('hidden', !showCam);
   document.getElementById('mainGrid').style.gridTemplateColumns = showCam ? '1fr 1fr' : '1fr';
 };
+
+let avatarImg = new Image();
+let avatarImgReady = false;
+window.loadAvatarImg = function() {
+  const who = document.getElementById('avatarChar').value;
+  avatarImgReady = false;
+  avatarImg = new Image();
+  avatarImg.onload = () => { avatarImgReady = true; };
+  avatarImg.src = '/api/avatar/' + who + '?t=' + Date.now();
+};
+loadAvatarImg();
+
+const HAND_BONES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+
+function drawMirroredAvatar(hRes, fRes) {
+  const panel = document.getElementById('panel-avatar');
+  if (!panel || panel.classList.contains('hidden')) return;
+  const ac = document.getElementById('avatarCanvas');
+  const actx = ac.getContext('2d');
+  const W = ac.width, H = ac.height;
+  actx.clearRect(0, 0, W, H);
+  const grad = actx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, '#131b2e'); grad.addColorStop(1, '#0d1117');
+  actx.fillStyle = grad; actx.fillRect(0, 0, W, H);
+
+  if (avatarImgReady) {
+    const scale = Math.min((W * 0.72) / avatarImg.width, (H * 0.86) / avatarImg.height);
+    const dw = avatarImg.width * scale, dh = avatarImg.height * scale;
+    actx.drawImage(avatarImg, (W - dw) / 2, H - dh, dw, dh);
+  }
+
+  if (fRes.faceLandmarks && fRes.faceLandmarks.length) {
+    const fl = fRes.faceLandmarks[0];
+    actx.fillStyle = '#d29922';
+    for (const idx of FACE_BROW_IDX) { const p = fl[idx]; if (p) { actx.beginPath(); actx.arc((1 - p.x) * W, p.y * H, 3, 0, Math.PI * 2); actx.fill(); } }
+    actx.fillStyle = '#39c5cf';
+    for (const idx of FACE_MOUTH_IDX) { const p = fl[idx]; if (p) { actx.beginPath(); actx.arc((1 - p.x) * W, p.y * H, 2.5, 0, Math.PI * 2); actx.fill(); } }
+  }
+
+  if (hRes.landmarks && hRes.landmarks.length) {
+    hRes.landmarks.forEach((lms, hIdx) => {
+      actx.strokeStyle = hIdx === 0 ? '#58a6ff' : '#3fb950';
+      actx.lineWidth = 3;
+      for (const [a, b] of HAND_BONES) {
+        actx.beginPath();
+        actx.moveTo((1 - lms[a].x) * W, lms[a].y * H);
+        actx.lineTo((1 - lms[b].x) * W, lms[b].y * H);
+        actx.stroke();
+      }
+      actx.fillStyle = '#ffffff';
+      for (const p of lms) { actx.beginPath(); actx.arc((1 - p.x) * W, p.y * H, 4.5, 0, Math.PI * 2); actx.fill(); }
+    });
+  }
+
+  actx.fillStyle = 'rgba(13, 17, 23, 0.82)';
+  actx.fillRect(0, H - 38, W, 38);
+  actx.fillStyle = '#e6edf3';
+  actx.font = 'bold 14px system-ui, sans-serif';
+  const det = document.getElementById('detBadge').textContent;
+  actx.fillText(`${det}  |  Face: ${currentFaceCue}`, 14, H - 14);
+}
 let camStream = null, isPaused = false, animId = null;
 let currentFaceCue = "Neutral", udpCount = 0, speechRec = null;
 
@@ -551,6 +625,7 @@ window.startCam = async function() {
           gb.value = (gb.value + " " + hit).trim();
         }
       } else { frameBuffer = []; starterCand = ""; starterStreak = 0; prevWrist = null; document.getElementById('detBadge').textContent = "Detected: —"; }
+      drawMirroredAvatar(hRes, fRes);
     }
     animId = requestAnimationFrame(loop);
   }
@@ -793,6 +868,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
             data = HTML.encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        elif path in ("/api/avatar/tom", "/api/avatar/kerri"):
+            fname = "tom.jpg" if path.endswith("/tom") else "kerri.png"
+            fpath = os.path.join(BASE_DIR, "local_avatars", fname)
+            if not os.path.isfile(fpath):
+                self.send_error(404)
+                return
+            with open(fpath, "rb") as f:
+                data = f.read()
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg" if fname.endswith(".jpg") else "image/png")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
