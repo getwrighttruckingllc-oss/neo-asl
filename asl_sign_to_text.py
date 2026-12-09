@@ -44,6 +44,12 @@ os.makedirs(BASE_DIR, exist_ok=True)
 os.makedirs(EXPORT_DIR, exist_ok=True)
 UDP_SOCK = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 
+try:
+    from signbart_engine import SignBartEngine
+    SIGNBART = SignBartEngine(os.path.join(BASE_DIR, "models", "signbart_asl_100"))
+except Exception:
+    SIGNBART = None
+
 
 def load_signs():
     if not os.path.isfile(SIGNS_PATH):
@@ -215,6 +221,9 @@ HTML = """<!DOCTYPE html>
           <button id="recBtn" onclick="recordSign()">Record Sign (1.5s)</button>
         </div>
         <div class="row">
+          <label style="font-size:12px; color:#c9d1d9;"><input type="checkbox" id="signbartToggle" checked> Enable SignBart-ASL-100 (100 real ASL signs, CPU)</label>
+        </div>
+        <div class="row">
           <label style="font-size:12px; color:#c9d1d9;"><input type="checkbox" id="starterToggle"> Enable built-in starter guesses (only when held steady)</label>
         </div>
         <div class="row">
@@ -272,6 +281,7 @@ let savedSigns = [], frameBuffer = [];
 const SEQ_LEN = 16;
 let recordingFrames = null, lastWord = "", lastWordAt = 0;
 let starterCand = "", starterStreak = 0, prevWrist = null;
+let lastSbAt = 0, sbBusy = false;
 const FACE_BROW_IDX = [70,63,105,66,107,336,296,334,293,300];
 const FACE_MOUTH_IDX = [61,146,91,181,84,17,314,405,321,375,291,185,40,39,37,0,267,269,270,409,78,308,13,14];
 
@@ -436,6 +446,27 @@ window.startCam = async function() {
           udpCount++; document.getElementById('udpStatus').textContent = "Packets: " + udpCount;
         }
         let hit = matchSign(frameBuffer, twoVec.slice(0, 63));
+        const sbOn = document.getElementById('signbartToggle') && document.getElementById('signbartToggle').checked;
+        if (!hit && sbOn && frameBuffer.length === SEQ_LEN && !sbBusy && (performance.now() - lastSbAt > 450)) {
+          sbBusy = true;
+          lastSbAt = performance.now();
+          fetch('/api/signbart_predict', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ frames: frameBuffer })
+          }).then(r => r.json()).then(res => {
+            if (res && res.ok && res.confidence >= 0.55) {
+              const pct = Math.round(res.confidence * 100);
+              document.getElementById('detBadge').textContent = `Detected: ${res.label} (${pct}%)`;
+              const nowSb = Date.now();
+              if (recordingFrames === null && (res.label !== lastWord || nowSb - lastWordAt > 1800)) {
+                lastWord = res.label; lastWordAt = nowSb;
+                const gb = document.getElementById('glossBox');
+                gb.value = (gb.value + " " + res.label).trim();
+              }
+            }
+          }).catch(() => {}).finally(() => { sbBusy = false; });
+        }
         const starterOn = document.getElementById('starterToggle') && document.getElementById('starterToggle').checked;
         if (!hit && starterOn && hRes.landmarks.length > 0) {
           const w = hRes.landmarks[0][0];
@@ -597,7 +628,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(data)
         elif path == "/api/health":
             idx = load_unified_index()
-            self._json({"ok": True, "saved_signs": len(load_signs()), "unified_glosses": len(idx), "udp_target": f"{UDP_IP}:{UDP_PORT}"})
+            self._json({
+                "ok": True,
+                "saved_signs": len(load_signs()),
+                "unified_glosses": len(idx),
+                "udp_target": f"{UDP_IP}:{UDP_PORT}",
+                "signbart_ready": bool(SIGNBART and SIGNBART.is_ready),
+                "signbart_classes": len(SIGNBART.classes) if (SIGNBART and SIGNBART.is_ready) else 0,
+            })
         elif path == "/api/signs":
             self._json(load_signs())
         elif path == "/api/dictionary":
@@ -616,7 +654,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         length = int(self.headers.get("Content-Length", 0))
         body = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
-        if self.path == "/api/signs":
+        if self.path == "/api/signbart_predict":
+            if not (SIGNBART and SIGNBART.is_ready):
+                self._json({"ok": False, "error": "SignBart not loaded"}, 503)
+            else:
+                self._json(SIGNBART.predict(body.get("frames") or []))
+        elif self.path == "/api/signs":
             signs = [s for s in load_signs() if s.get("word") != body.get("word")]
             entry = {"word": body["word"]}
             if "seq" in body:
