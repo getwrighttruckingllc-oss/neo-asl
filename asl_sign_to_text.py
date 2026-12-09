@@ -50,6 +50,12 @@ try:
 except Exception:
     SIGNBART = None
 
+try:
+    from kokoro_tts import KokoroEngine
+    KOKORO = KokoroEngine(os.path.join(BASE_DIR, "models", "kokoro"), auto_download=False)
+except Exception:
+    KOKORO = None
+
 
 def load_signs():
     if not os.path.isfile(SIGNS_PATH):
@@ -113,6 +119,48 @@ def polish_gloss_with_llamacpp(gloss: str, face_cue: str = "") -> tuple[str, str
             txt = str((res.get("choices") or [{}])[0].get("message", {}).get("content") or "")
             txt = re.sub(r"<think>[\s\S]*?</think>\s*", "", txt).strip()
             return txt, base
+        except Exception as exc:
+            last_err = exc
+    raise RuntimeError(f"Could not reach Trinity/Neo llama.cpp: {last_err}")
+
+
+def english_to_asl_gloss(text: str) -> tuple[str, list[str], str]:
+    prompt = (
+        "Convert the following English text into ASL Gloss (UPPERCASE tokens in ASL topic-comment order) "
+        "plus a single non-manual facial grammar tag at the end from: [Q-YN], [Q-WH], [NEG], [WARM], or [NEUTRAL]. "
+        "Output ONLY the gloss tokens and the tag on one line.\n\n"
+        f"English: {text}"
+    )
+    last_err = None
+    for base in LLAMA_ENDPOINTS:
+        try:
+            req = urllib.request.Request(f"{base}/models", headers={"Authorization": "Bearer local"})
+            with urllib.request.urlopen(req, timeout=3) as r:
+                models = json.loads(r.read().decode("utf-8")).get("data", [])
+            model_id = models[0]["id"] if models else "huihui-qwen3-8b-abliterated"
+            payload = json.dumps({
+                "model": model_id,
+                "messages": [
+                    {"role": "system", "content": "You are an accurate English-to-ASL-Gloss translator. Output only uppercase ASL gloss tokens and one facial tag."},
+                    {"role": "user", "content": prompt},
+                ],
+                "temperature": 0.2,
+                "max_tokens": 256,
+                "stream": False,
+            }).encode("utf-8")
+            creq = urllib.request.Request(
+                f"{base}/chat/completions",
+                data=payload,
+                headers={"Content-Type": "application/json", "Authorization": "Bearer local"},
+            )
+            with urllib.request.urlopen(creq, timeout=60) as cr:
+                res = json.loads(cr.read().decode("utf-8"))
+            raw = str((res.get("choices") or [{}])[0].get("message", {}).get("content") or "")
+            raw = re.sub(r"<think>[\s\S]*?</think>\s*", "", raw).strip()
+            tags = re.findall(r"\[(?:Q-YN|Q-WH|NEG|WARM|NEUTRAL)\]", raw)
+            gloss_only = re.sub(r"\[(?:Q-YN|Q-WH|NEG|WARM|NEUTRAL)\]", "", raw).strip()
+            tokens = [t for t in gloss_only.split() if t]
+            return gloss_only, tags or ["[NEUTRAL]"], base
         except Exception as exc:
             last_err = exc
     raise RuntimeError(f"Could not reach Trinity/Neo llama.cpp: {last_err}")
@@ -268,6 +316,15 @@ HTML = """<!DOCTYPE html>
           <label><input type="checkbox" id="udpToggle"> Stream live hand &amp; face landmarks to Blender</label>
           <span class="status" id="udpStatus">Packets: 0</span>
         </div>
+        <hr style="border-color:#30363d; margin:14px 0;">
+        <div class="title">Phase 3 — English → ASL Gloss + Facial Tags → Blender</div>
+        <textarea id="avatarEnglish" rows="2" placeholder="Hello! My name is Kerri. I have a black cat named Boo."></textarea>
+        <div class="row">
+          <button class="blue" onclick="translateToGloss()">Translate to ASL Gloss + Facial Tags</button>
+          <button onclick="streamGlossToBlender()">Stream Gloss Sequence to Blender UDP</button>
+        </div>
+        <textarea id="avatarGlossOut" rows="2" readonly style="margin-top:8px;" placeholder="ASL Gloss + [FACIAL_TAG] appears here..."></textarea>
+        <div class="status" id="blenderStatus">Ready.</div>
       </div>
     </div>
   </div>
@@ -572,10 +629,72 @@ window.sendKeyConfirm = function(key) {
   if (confirm(`Send ${key} (Submit) to active target window?`)) window.sendKey(key);
 };
 
-window.speakDoc = function() {
+window.speakDoc = async function() {
   const text = document.getElementById('docBox').value.trim();
   if (!text) return;
+  try {
+    const resp = await fetch('/api/speak', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ text, voice: 'bf_emma' })
+    });
+    if (resp.ok) {
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      const sinkId = document.getElementById('audioSink').value;
+      if (sinkId && typeof audio.setSinkId === 'function') {
+        try { await audio.setSinkId(sinkId); } catch (_) {}
+      }
+      audio.play();
+      return;
+    }
+  } catch (_) {}
   speechSynthesis.speak(new SpeechSynthesisUtterance(text));
+};
+
+(async function populateAudioSinks() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+  try {
+    const devs = await navigator.mediaDevices.enumerateDevices();
+    const sel = document.getElementById('audioSink');
+    devs.filter(d => d.kind === 'audiooutput').forEach(d => {
+      const opt = document.createElement('option');
+      opt.value = d.deviceId;
+      opt.textContent = d.label || ('Audio Output ' + sel.options.length);
+      sel.appendChild(opt);
+    });
+  } catch (_) {}
+})();
+
+window.translateToGloss = async function() {
+  const text = (document.getElementById('avatarEnglish').value || '').trim();
+  if (!text) return;
+  document.getElementById('blenderStatus').textContent = 'Translating to ASL Gloss via Trinity...';
+  const res = await (await fetch('/api/english_to_gloss', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ text })
+  })).json();
+  if (!res.ok) { document.getElementById('blenderStatus').textContent = 'Error: ' + res.error; return; }
+  document.getElementById('avatarGlossOut').value = res.gloss + ' ' + (res.tags || []).join(' ');
+  document.getElementById('blenderStatus').textContent = `Ready (${res.tokens.length} gloss tokens).`;
+};
+
+window.streamGlossToBlender = async function() {
+  const raw = (document.getElementById('avatarGlossOut').value || '').trim();
+  if (!raw) return;
+  const tokens = raw.split(/\\s+/).filter(Boolean);
+  for (let i = 0; i < tokens.length; i++) {
+    await fetch('/api/udp_frame', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ gloss: tokens[i], face_cue: raw.includes('[Q-') ? 'Question' : 'Neutral', hands: [] })
+    });
+    document.getElementById('blenderStatus').textContent = `Streaming token ${i+1}/${tokens.length}: ${tokens[i]}`;
+    await new Promise(r => setTimeout(r, 450));
+  }
+  document.getElementById('blenderStatus').textContent = `Streamed ${tokens.length} tokens to Blender UDP.`;
 };
 
 window.toggleCaptions = function() {
@@ -635,6 +754,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 "udp_target": f"{UDP_IP}:{UDP_PORT}",
                 "signbart_ready": bool(SIGNBART and SIGNBART.is_ready),
                 "signbart_classes": len(SIGNBART.classes) if (SIGNBART and SIGNBART.is_ready) else 0,
+                "kokoro_ready": bool(KOKORO and KOKORO.is_ready),
             })
         elif path == "/api/signs":
             self._json(load_signs())
@@ -654,7 +774,26 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         length = int(self.headers.get("Content-Length", 0))
         body = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
-        if self.path == "/api/signbart_predict":
+        if self.path == "/api/speak":
+            if not (KOKORO and KOKORO.is_ready):
+                self._json({"ok": False, "error": "Kokoro ONNX not loaded"}, 503)
+            else:
+                try:
+                    wav = KOKORO.synthesize_wav_bytes(body.get("text", ""), voice=body.get("voice", "bf_emma"))
+                    self.send_response(200)
+                    self.send_header("Content-Type", "audio/wav")
+                    self.send_header("Content-Length", str(len(wav)))
+                    self.end_headers()
+                    self.wfile.write(wav)
+                except Exception as exc:
+                    self._json({"ok": False, "error": str(exc)}, 500)
+        elif self.path == "/api/english_to_gloss":
+            try:
+                gloss, tags, ep = english_to_asl_gloss(body.get("text", ""))
+                self._json({"ok": True, "gloss": gloss, "tags": tags, "tokens": gloss.split(), "endpoint": ep})
+            except Exception as exc:
+                self._json({"ok": False, "error": str(exc)}, 500)
+        elif self.path == "/api/signbart_predict":
             if not (SIGNBART and SIGNBART.is_ready):
                 self._json({"ok": False, "error": "SignBart not loaded"}, 503)
             else:
