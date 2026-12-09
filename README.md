@@ -28,3 +28,9 @@ Open `http://127.0.0.1:8192/` in your browser.
 ## Volunteer & Community
 
 This project is **100% volunteer-driven** (no paid roles) under the **Apache-2.0** license. See [CONTRIBUTING.md](CONTRIBUTING.md) and [ACCESSIBILITY.md](ACCESSIBILITY.md) to jump in!
+
+
+## Why This Matters — Community Reading & Resources
+
+- [Deaf Accessibility in 2026: Why Sign Language Access Matters (ASLTyping.com)](https://asltyping.com/deaf-accessibility-2026/) — Background on systemic communication barriers, interpreter shortages, the importance of Deaf-led accessibility design, and why free, real-time sign-to-text tools matter.
+- [ASL Fingerspelling Word Generator (ASLTyping.com)](https://asltyping.com/asl-fingerspelling-word-generator/) — Free visual reference for A–Z manual alphabet handshapes.
