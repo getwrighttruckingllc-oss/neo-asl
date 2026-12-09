@@ -142,7 +142,8 @@ HTML = """<!DOCTYPE html>
   .title { font-weight: 700; color: #58a6ff; margin-bottom: 8px; font-size: 14px; }
   .cam-wrap { position: relative; background: #000; border-radius: 10px; overflow: hidden; aspect-ratio: 4/3; }
   video, canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
-  .badge { display: inline-block; background: #13233a; border: 1px solid #58a6ff; color: #58a6ff; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+  .badge-row { display: flex; gap: 8px; margin-top: 8px; flex-wrap: nowrap; align-items: center; min-height: 28px; overflow: hidden; }
+  .badge { display: inline-block; background: #13233a; border: 1px solid #58a6ff; color: #58a6ff; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 50%; }
   .badge.face { background: #1c2128; border-color: #d29922; color: #d29922; }
   .row { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; align-items: center; }
   input[type=text], select, textarea { width: 100%; box-sizing: border-box; background: #0d1117; color: #e6edf3; border: 1px solid #30363d; border-radius: 8px; padding: 8px 10px; font-size: 13px; }
@@ -170,6 +171,8 @@ HTML = """<!DOCTYPE html>
           <button class="blue" onclick="startCam()">Start Camera</button>
           <button class="sec" id="pauseBtn" onclick="togglePause()">Pause</button>
           <button class="red" onclick="stopCam()">Stop Camera</button>
+        </div>
+        <div class="badge-row">
           <span class="badge" id="detBadge">Detected: —</span>
           <span class="badge face" id="faceBadge">Face: Neutral</span>
         </div>
@@ -248,6 +251,7 @@ let handLandmarker = null, faceLandmarker = null;
 let savedSigns = [], frameBuffer = [];
 const SEQ_LEN = 16;
 let recordingFrames = null, lastWord = "", lastWordAt = 0;
+let starterCand = "", starterStreak = 0;
 let camStream = null, isPaused = false, animId = null;
 let currentFaceCue = "Neutral", udpCount = 0, speechRec = null;
 
@@ -309,6 +313,28 @@ function matchSign(buf, latestSingle) {
   return bestDist < 0.24 ? best : null;
 }
 
+function detectStarterSign(lms) {
+  if (!lms || lms.length < 21) return null;
+  const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const wrist = lms[0];
+  const thumbUp = dist(lms[4], lms[17]) > dist(lms[3], lms[17]) * 1.12;
+  const indexUp = dist(lms[8], wrist) > dist(lms[6], wrist) * 1.08;
+  const middleUp = dist(lms[12], wrist) > dist(lms[10], wrist) * 1.08;
+  const ringUp = dist(lms[16], wrist) > dist(lms[14], wrist) * 1.08;
+  const pinkyUp = dist(lms[20], wrist) > dist(lms[18], wrist) * 1.08;
+
+  if (thumbUp && indexUp && !middleUp && !ringUp && pinkyUp) return "I LOVE YOU";
+  if (thumbUp && indexUp && middleUp && ringUp && pinkyUp) return "HELLO";
+  if (thumbUp && !indexUp && !middleUp && !ringUp && !pinkyUp) return "YES";
+  if (!thumbUp && indexUp && middleUp && !ringUp && !pinkyUp) return "V / TWO";
+  if (!thumbUp && indexUp && middleUp && ringUp && !pinkyUp) return "W / THREE";
+  if (thumbUp && indexUp && !middleUp && !ringUp && !pinkyUp) return "L";
+  if (thumbUp && !indexUp && !middleUp && !ringUp && pinkyUp) return "Y";
+  if (!thumbUp && !indexUp && !middleUp && !ringUp && pinkyUp) return "I";
+  if (!thumbUp && indexUp && !middleUp && !ringUp && !pinkyUp) return "ONE";
+  return null;
+}
+
 function detectFaceCue(blendshapes) {
   if (!blendshapes || !blendshapes.length || !blendshapes[0].categories) return "Neutral";
   const map = {};
@@ -364,15 +390,23 @@ window.startCam = async function() {
           fetch('/api/udp_frame', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ hands: [twoVec.slice(0, 63), twoVec.slice(63)], face_cue: currentFaceCue }) });
           udpCount++; document.getElementById('udpStatus').textContent = "Packets: " + udpCount;
         }
-        const hit = matchSign(frameBuffer, twoVec.slice(0, 63));
+        let hit = matchSign(frameBuffer, twoVec.slice(0, 63));
+        if (!hit && hRes.landmarks.length > 0) {
+          const cand = detectStarterSign(hRes.landmarks[0]);
+          if (cand && cand === starterCand) { starterStreak++; }
+          else { starterCand = cand || ""; starterStreak = cand ? 1 : 0; }
+          if (starterStreak >= 10) hit = cand;
+        } else {
+          starterCand = ""; starterStreak = 0;
+        }
         document.getElementById('detBadge').textContent = "Detected: " + (hit || "Signing...");
         const now = Date.now();
-        if (hit && recordingFrames === null && (hit !== lastWord || now - lastWordAt > 1800)) {
+        if (hit && recordingFrames === null && (hit !== lastWord || now - lastWordAt > 1500)) {
           lastWord = hit; lastWordAt = now;
           const gb = document.getElementById('glossBox');
           gb.value = (gb.value + " " + hit).trim();
         }
-      } else { frameBuffer = []; document.getElementById('detBadge').textContent = "Detected: —"; }
+      } else { frameBuffer = []; starterCand = ""; starterStreak = 0; document.getElementById('detBadge').textContent = "Detected: —"; }
     }
     animId = requestAnimationFrame(loop);
   }
