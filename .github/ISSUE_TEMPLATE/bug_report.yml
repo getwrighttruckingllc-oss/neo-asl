@@ -1,0 +1,16 @@
+name: Bug Report
+description: Report a bug in Neo Sign-Bridge (neo-asl)
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Describe the bug and what you expected to happen.
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: OS & Browser
+      placeholder: Windows 11 / Chrome

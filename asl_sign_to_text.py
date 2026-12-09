@@ -1,0 +1,582 @@
+import http.server
+import json
+import os
+import re
+import socket
+import socketserver
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+SIGNS_PATH = os.path.join(BASE_DIR, "personal_signs.json")
+UNIFIED_INDEX_PATH = os.path.join(BASE_DIR, "unified_asl_index.json")
+CONFIG_PATH = os.path.join(BASE_DIR, "config.json")
+
+
+def load_config():
+    cfg = {
+        "port": int(os.environ.get("NEO_ASL_PORT", "8192")),
+        "udp_ip": os.environ.get("NEO_ASL_UDP_IP", "127.0.0.1"),
+        "udp_port": int(os.environ.get("NEO_ASL_UDP_PORT", "9999")),
+        "llama_endpoints": [os.environ.get("NEO_ASL_LLAMA_URL", "http://127.0.0.1:8095/v1")],
+        "bridge_url": os.environ.get("NEO_ASL_BRIDGE_URL", "http://127.0.0.1:8096"),
+        "export_dir": os.environ.get("NEO_ASL_EXPORT_DIR", os.path.join(BASE_DIR, "exports")),
+    }
+    if os.path.isfile(CONFIG_PATH):
+        try:
+            with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+                cfg.update(json.load(f))
+        except Exception:
+            pass
+    return cfg
+
+
+_CFG = load_config()
+PORT = int(_CFG["port"])
+UDP_IP = str(_CFG["udp_ip"])
+UDP_PORT = int(_CFG["udp_port"])
+EXPORT_DIR = str(_CFG["export_dir"])
+LLAMA_ENDPOINTS = list(_CFG["llama_endpoints"])
+BRIDGE_8096 = str(_CFG["bridge_url"])
+os.makedirs(BASE_DIR, exist_ok=True)
+os.makedirs(EXPORT_DIR, exist_ok=True)
+UDP_SOCK = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+
+
+def load_signs():
+    if not os.path.isfile(SIGNS_PATH):
+        return []
+    try:
+        with open(SIGNS_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def save_signs(signs):
+    with open(SIGNS_PATH, "w", encoding="utf-8") as f:
+        json.dump(signs, f, indent=2)
+
+
+def load_unified_index():
+    if not os.path.isfile(UNIFIED_INDEX_PATH):
+        return {}
+    try:
+        with open(UNIFIED_INDEX_PATH, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def polish_gloss_with_llamacpp(gloss: str, face_cue: str = "") -> tuple[str, str]:
+    cue_note = f"\nFacial Grammar Cue: {face_cue}" if face_cue and face_cue != "Neutral" else ""
+    prompt = (
+        "Convert the following ASL gloss sequence into clear, natural, properly punctuated written English. "
+        "Use any facial grammar cue (such as raised eyebrows for Yes/No questions or furrowed brows for WH-questions) "
+        "to choose the right punctuation and tone. Keep the exact meaning and output ONLY the polished English text.\n\n"
+        f"ASL Gloss: {gloss}{cue_note}"
+    )
+    last_err = None
+    for base in LLAMA_ENDPOINTS:
+        try:
+            req = urllib.request.Request(f"{base}/models", headers={"Authorization": "Bearer local"})
+            with urllib.request.urlopen(req, timeout=3) as r:
+                models = json.loads(r.read().decode("utf-8")).get("data", [])
+            model_id = models[0]["id"] if models else "huihui-qwen3-8b-abliterated"
+
+            payload = json.dumps({
+                "model": model_id,
+                "messages": [
+                    {"role": "system", "content": "You are an accurate ASL-to-English writing assistant. Output only the clean English text."},
+                    {"role": "user", "content": prompt},
+                ],
+                "temperature": 0.3,
+                "max_tokens": 512,
+                "stream": False,
+            }).encode("utf-8")
+            creq = urllib.request.Request(
+                f"{base}/chat/completions",
+                data=payload,
+                headers={"Content-Type": "application/json", "Authorization": "Bearer local"},
+            )
+            with urllib.request.urlopen(creq, timeout=60) as cr:
+                res = json.loads(cr.read().decode("utf-8"))
+            txt = str((res.get("choices") or [{}])[0].get("message", {}).get("content") or "")
+            txt = re.sub(r"<think>[\s\S]*?</think>\s*", "", txt).strip()
+            return txt, base
+        except Exception as exc:
+            last_err = exc
+    raise RuntimeError(f"Could not reach Trinity/Neo llama.cpp: {last_err}")
+
+
+def bridge_get(path: str):
+    with urllib.request.urlopen(f"{BRIDGE_8096}{path}", timeout=3) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def bridge_post(path: str, payload: dict):
+    req = urllib.request.Request(
+        f"{BRIDGE_8096}{path}",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=5) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+HTML = """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Neo ASL Suite (Sign-to-Text, Calls &amp; Blender)</title>
+<style>
+  body { font-family: system-ui, -apple-system, sans-serif; background: #0f1117; color: #e6edf3; margin: 0; padding: 18px; }
+  .wrap { max-width: 1200px; margin: 0 auto; }
+  h1 { margin: 0 0 4px; font-size: 21px; }
+  .sub { color: #8b949e; font-size: 13px; margin-bottom: 14px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .card { background: #161b22; border: 1px solid #30363d; border-radius: 12px; padding: 14px; margin-bottom: 14px; }
+  .title { font-weight: 700; color: #58a6ff; margin-bottom: 8px; font-size: 14px; }
+  .cam-wrap { position: relative; background: #000; border-radius: 10px; overflow: hidden; aspect-ratio: 4/3; }
+  video, canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+  .badge { display: inline-block; background: #13233a; border: 1px solid #58a6ff; color: #58a6ff; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+  .badge.face { background: #1c2128; border-color: #d29922; color: #d29922; }
+  .row { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; align-items: center; }
+  input[type=text], select, textarea { width: 100%; box-sizing: border-box; background: #0d1117; color: #e6edf3; border: 1px solid #30363d; border-radius: 8px; padding: 8px 10px; font-size: 13px; }
+  button { background: #238636; color: #fff; border: none; border-radius: 8px; padding: 8px 12px; font-weight: 600; cursor: pointer; font-size: 12px; }
+  button.sec { background: #21262d; border: 1px solid #30363d; }
+  button.blue { background: #1f6feb; }
+  button.red { background: #8b2635; }
+  .status { font-size: 12px; color: #8b949e; margin-top: 6px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Neo Unified ASL Suite</h1>
+  <div class="sub">100% Free &amp; Unlimited ($0) — 3-Tier ASL Recognition + Trinity llama.cpp + Active-Window Typing (:8096) + Call Captions + Blender UDP (:9999)</div>
+
+  <div class="grid">
+    <div>
+      <div class="card">
+        <div class="title">1. Live Camera, 2-Hand Motion &amp; Face Grammar</div>
+        <div class="cam-wrap">
+          <video id="cam" autoplay playsinline muted></video>
+          <canvas id="overlay"></canvas>
+        </div>
+        <div class="row">
+          <button class="blue" onclick="startCam()">Start Camera</button>
+          <button class="sec" id="pauseBtn" onclick="togglePause()">Pause</button>
+          <button class="red" onclick="stopCam()">Stop Camera</button>
+          <span class="badge" id="detBadge">Detected: —</span>
+          <span class="badge face" id="faceBadge">Face: Neutral</span>
+        </div>
+        <div class="row">
+          <input id="teachWord" type="text" style="flex:1;" placeholder="Teach Kerri's moving sign (e.g. HELLO, LOVE)">
+          <button id="recBtn" onclick="recordSign()">Record Sign (1.5s)</button>
+        </div>
+        <div class="row">
+          <input id="dictSearch" type="text" style="flex:1;" placeholder="Search 2,005-word ASL dictionary..." oninput="searchDict()">
+          <span class="status" id="dictRes">Personal signs: <span id="signCount">0</span></span>
+        </div>
+        <div class="status" id="camStatus">Ready.</div>
+      </div>
+
+      <div class="card">
+        <div class="title">Mode C — Blender UDP Broadcaster (127.0.0.1:9999)</div>
+        <div class="row">
+          <label><input type="checkbox" id="udpToggle"> Stream live hand &amp; face landmarks to Blender</label>
+          <span class="status" id="udpStatus">Packets: 0</span>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="card">
+        <div class="title">2. ASL Gloss Stream &amp; Clean Written Document</div>
+        <textarea id="glossBox" rows="3" placeholder="Recognized ASL signs appear here..."></textarea>
+        <div class="row">
+          <button class="blue" onclick="polishText()">Polish to English (Trinity llama.cpp)</button>
+          <button class="sec" onclick="undoLastSign()">Undo Last Sign</button>
+          <button class="sec" onclick="clearAll()">Clear</button>
+        </div>
+        <textarea id="docBox" rows="5" style="margin-top:8px;" placeholder="Polished written English appears here..."></textarea>
+        <div class="row">
+          <button onclick="saveDoc()">Save .txt</button>
+          <button class="sec" onclick="copyDoc()">Copy</button>
+        </div>
+        <div class="status" id="docStatus">Ready.</div>
+      </div>
+
+      <div class="card">
+        <div class="title">Mode A — Type Into Active Window / Form (:8096)</div>
+        <div class="row">
+          <select id="winTarget" style="flex:1;"><option value="">(Click Refresh Windows)</option></select>
+          <button class="sec" onclick="refreshWindows()">Refresh</button>
+        </div>
+        <div class="row">
+          <button class="blue" onclick="typeIntoTarget()">Type Document Into Target</button>
+          <button class="sec" onclick="sendKey('Tab')">Tab</button>
+          <button class="sec" onclick="sendKey('BackSpace')">Backspace</button>
+          <button class="red" onclick="sendKeyConfirm('Return')">Enter (Confirm)</button>
+        </div>
+        <div class="status" id="typeStatus">Bridge :8096 ready.</div>
+      </div>
+
+      <div class="card">
+        <div class="title">Mode B — Two-Way Call TTS &amp; Unlimited Live Captions</div>
+        <div class="row">
+          <select id="audioSink" style="flex:1;"><option value="">Default Audio Output</option></select>
+          <button class="blue" onclick="speakDoc()">Speak Out Loud</button>
+        </div>
+        <div class="row">
+          <button class="sec" id="capBtn" onclick="toggleCaptions()">Start Live Captions (Mic/Call)</button>
+          <button class="sec" onclick="exportSrt()">Export .srt</button>
+        </div>
+        <textarea id="capBox" rows="3" style="margin-top:8px;" placeholder="Unlimited live incoming speech captions appear here..."></textarea>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script type="module">
+import { HandLandmarker, FaceLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+
+let handLandmarker = null, faceLandmarker = null;
+let savedSigns = [], frameBuffer = [];
+const SEQ_LEN = 16;
+let recordingFrames = null, lastWord = "", lastWordAt = 0;
+let camStream = null, isPaused = false, animId = null;
+let currentFaceCue = "Neutral", udpCount = 0, speechRec = null;
+
+async function loadSavedSigns() {
+  savedSigns = await (await fetch('/api/signs')).json();
+  document.getElementById('signCount').textContent = savedSigns.length;
+}
+loadSavedSigns();
+
+window.searchDict = async function() {
+  const q = document.getElementById('dictSearch').value.trim();
+  if (!q) { document.getElementById('dictRes').textContent = "Personal signs: " + savedSigns.length; return; }
+  const res = await (await fetch('/api/dictionary?q=' + encodeURIComponent(q))).json();
+  document.getElementById('dictRes').textContent = `${res.total} matches: ` + res.matches.slice(0, 6).map(m => `${m.word} (T${m.tier})`).join(', ');
+};
+
+function normHand(lms) {
+  if (!lms) return new Array(63).fill(0);
+  const base = lms[0];
+  let maxD = 1e-5;
+  const pts = lms.map(p => {
+    const dx = p.x - base.x, dy = p.y - base.y, dz = (p.z || 0) - (base.z || 0);
+    const d = Math.hypot(dx, dy, dz);
+    if (d > maxD) maxD = d;
+    return [dx, dy, dz];
+  });
+  return pts.flatMap(p => [p[0]/maxD, p[1]/maxD, p[2]/maxD]);
+}
+
+function encodeTwoHands(landmarks) {
+  const h1 = landmarks && landmarks[0] ? normHand(landmarks[0]) : new Array(63).fill(0);
+  const h2 = landmarks && landmarks[1] ? normHand(landmarks[1]) : new Array(63).fill(0);
+  return h1.concat(h2);
+}
+
+function resampleSeq(seq, targetLen) {
+  const out = [];
+  for (let i = 0; i < targetLen; i++) out.push(seq[Math.min(seq.length - 1, Math.floor(i * seq.length / targetLen))]);
+  return out;
+}
+
+function matchSign(buf, latestSingle) {
+  if (!savedSigns.length) return null;
+  let best = null, bestDist = 999;
+  for (const s of savedSigns) {
+    if (Array.isArray(s.seq) && s.seq.length === SEQ_LEN && buf.length >= SEQ_LEN) {
+      let d = 0, count = 0;
+      const win = buf.slice(buf.length - SEQ_LEN);
+      for (let f = 0; f < SEQ_LEN; f++) for (let k = 0; k < 126; k++) { const diff = win[f][k] - s.seq[f][k]; d += diff * diff; count++; }
+      d = Math.sqrt(d / count);
+      if (d < bestDist) { bestDist = d; best = s.word; }
+    } else if (Array.isArray(s.vec) && latestSingle) {
+      let d = 0;
+      for (let i = 0; i < Math.min(latestSingle.length, s.vec.length); i++) { const diff = latestSingle[i] - s.vec[i]; d += diff * diff; }
+      d = Math.sqrt(d / s.vec.length);
+      if (d < bestDist) { bestDist = d; best = s.word; }
+    }
+  }
+  return bestDist < 0.24 ? best : null;
+}
+
+function detectFaceCue(blendshapes) {
+  if (!blendshapes || !blendshapes.length || !blendshapes[0].categories) return "Neutral";
+  const map = {};
+  for (const c of blendshapes[0].categories) map[c.categoryName] = c.score;
+  const browUp = Math.max(map.browInnerUp || 0, map.browOuterUpLeft || 0, map.browOuterUpRight || 0);
+  const browDown = Math.max(map.browDownLeft || 0, map.browDownRight || 0);
+  const smile = Math.max(map.mouthSmileLeft || 0, map.mouthSmileRight || 0);
+  if (browUp > 0.42) return "Question (Eyebrows Up)";
+  if (browDown > 0.42) return "WH-Question (Furrowed)";
+  if (smile > 0.45) return "Smiling / Warm";
+  return "Neutral";
+}
+
+window.startCam = async function() {
+  const video = document.getElementById('cam'), canvas = document.getElementById('overlay'), ctx = canvas.getContext('2d');
+  if (camStream) camStream.getTracks().forEach(t => t.stop());
+  isPaused = false; frameBuffer = [];
+  document.getElementById('pauseBtn').textContent = 'Pause';
+  camStream = await navigator.mediaDevices.getUserMedia({ video: true });
+  video.srcObject = camStream; await video.play();
+  canvas.width = video.videoWidth || 640; canvas.height = video.videoHeight || 480;
+  const vision = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+  handLandmarker = await HandLandmarker.createFromOptions(vision, {
+    baseOptions: { modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task" },
+    runningMode: "VIDEO", numHands: 2
+  });
+  faceLandmarker = await FaceLandmarker.createFromOptions(vision, {
+    baseOptions: { modelAssetPath: "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task" },
+    runningMode: "VIDEO", outputFaceBlendshapes: true, numFaces: 1
+  });
+  document.getElementById('camStatus').textContent = "Live 2-hand + face ASL tracking active!";
+
+  function loop() {
+    if (!camStream) return;
+    if (!isPaused && video.readyState >= 2) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      const ts = performance.now();
+      const hRes = handLandmarker.detectForVideo(video, ts);
+      const fRes = faceLandmarker.detectForVideo(video, ts);
+      if (fRes.faceBlendshapes) {
+        currentFaceCue = detectFaceCue(fRes.faceBlendshapes);
+        document.getElementById('faceBadge').textContent = "Face: " + currentFaceCue;
+      }
+      if (hRes.landmarks && hRes.landmarks.length) {
+        hRes.landmarks.forEach((lms, hIdx) => {
+          ctx.fillStyle = hIdx === 0 ? "#58a6ff" : "#3fb950";
+          for (const p of lms) { ctx.beginPath(); ctx.arc(p.x * canvas.width, p.y * canvas.height, 4, 0, Math.PI * 2); ctx.fill(); }
+        });
+        const twoVec = encodeTwoHands(hRes.landmarks);
+        frameBuffer.push(twoVec); if (frameBuffer.length > SEQ_LEN) frameBuffer.shift();
+        if (recordingFrames !== null) recordingFrames.push(twoVec);
+        if (document.getElementById('udpToggle').checked) {
+          fetch('/api/udp_frame', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ hands: [twoVec.slice(0, 63), twoVec.slice(63)], face_cue: currentFaceCue }) });
+          udpCount++; document.getElementById('udpStatus').textContent = "Packets: " + udpCount;
+        }
+        const hit = matchSign(frameBuffer, twoVec.slice(0, 63));
+        document.getElementById('detBadge').textContent = "Detected: " + (hit || "Signing...");
+        const now = Date.now();
+        if (hit && recordingFrames === null && (hit !== lastWord || now - lastWordAt > 1800)) {
+          lastWord = hit; lastWordAt = now;
+          const gb = document.getElementById('glossBox');
+          gb.value = (gb.value + " " + hit).trim();
+        }
+      } else { frameBuffer = []; document.getElementById('detBadge').textContent = "Detected: —"; }
+    }
+    animId = requestAnimationFrame(loop);
+  }
+  loop();
+};
+
+window.togglePause = function() {
+  if (!camStream) return;
+  isPaused = !isPaused;
+  document.getElementById('pauseBtn').textContent = isPaused ? 'Resume' : 'Pause';
+  if (isPaused) { document.getElementById('cam').pause(); document.getElementById('detBadge').textContent = "Paused"; }
+  else { document.getElementById('cam').play(); }
+};
+
+window.stopCam = function() {
+  if (animId) cancelAnimationFrame(animId);
+  if (camStream) { camStream.getTracks().forEach(t => t.stop()); camStream = null; }
+  isPaused = false; frameBuffer = [];
+  document.getElementById('cam').srcObject = null;
+  document.getElementById('overlay').getContext('2d').clearRect(0, 0, 640, 480);
+  document.getElementById('detBadge').textContent = "Stopped";
+};
+
+window.undoLastSign = function() {
+  const gb = document.getElementById('glossBox');
+  const parts = gb.value.trim().split(/\\s+/).filter(Boolean);
+  parts.pop(); gb.value = parts.join(' ');
+};
+
+window.recordSign = async function() {
+  const word = document.getElementById('teachWord').value.trim().toUpperCase();
+  if (!word || !camStream) { alert("Start Camera and type a word first!"); return; }
+  recordingFrames = [];
+  await new Promise(r => setTimeout(r, 1500));
+  const captured = recordingFrames; recordingFrames = null;
+  if (!captured.length) return;
+  const data = await (await fetch('/api/signs', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ word, seq: resampleSeq(captured, SEQ_LEN) }) })).json();
+  savedSigns = data.signs; document.getElementById('signCount').textContent = savedSigns.length;
+  document.getElementById('teachWord').value = '';
+};
+
+window.polishText = async function() {
+  const gloss = document.getElementById('glossBox').value.trim();
+  if (!gloss) return;
+  document.getElementById('docStatus').textContent = "Polishing with Trinity llama.cpp...";
+  const data = await (await fetch('/api/polish', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ gloss, face_cue: currentFaceCue }) })).json();
+  if (data.error) { document.getElementById('docStatus').textContent = "Error: " + data.error; return; }
+  document.getElementById('docBox').value = data.text;
+  document.getElementById('docStatus').textContent = "Polished via " + data.endpoint;
+};
+
+window.saveDoc = async function() {
+  const text = document.getElementById('docBox').value.trim();
+  if (!text) return;
+  const data = await (await fetch('/api/save_doc', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ text }) })).json();
+  document.getElementById('docStatus').textContent = "Saved: " + data.path;
+};
+
+window.copyDoc = function() { navigator.clipboard.writeText(document.getElementById('docBox').value); };
+window.clearAll = function() { document.getElementById('glossBox').value = ''; document.getElementById('docBox').value = ''; };
+
+window.refreshWindows = async function() {
+  const data = await (await fetch('/api/targets')).json();
+  const sel = document.getElementById('winTarget');
+  sel.innerHTML = (data.targets || []).map(w => `<option value="${w.title || w}">${w.title || w}</option>`).join('') || '<option value="">No windows found</option>';
+};
+
+window.typeIntoTarget = async function() {
+  const text = document.getElementById('docBox').value.trim();
+  const target = document.getElementById('winTarget').value;
+  if (!text || !target) return;
+  const res = await (await fetch('/api/type_target', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ target, text }) })).json();
+  document.getElementById('typeStatus').textContent = res.ok ? `Typed into ${target}` : ("Error: " + res.error);
+};
+
+window.sendKey = async function(key) {
+  const target = document.getElementById('winTarget').value;
+  if (!target) return;
+  await fetch('/api/type_target', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ target, key }) });
+};
+
+window.sendKeyConfirm = function(key) {
+  if (confirm(`Send ${key} (Submit) to active target window?`)) window.sendKey(key);
+};
+
+window.speakDoc = function() {
+  const text = document.getElementById('docBox').value.trim();
+  if (!text) return;
+  speechSynthesis.speak(new SpeechSynthesisUtterance(text));
+};
+
+window.toggleCaptions = function() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) { alert("SpeechRecognition not available in this browser."); return; }
+  if (speechRec) { speechRec.stop(); speechRec = null; document.getElementById('capBtn').textContent = "Start Live Captions (Mic/Call)"; return; }
+  speechRec = new SR(); speechRec.continuous = true; speechRec.interimResults = true;
+  speechRec.onresult = (e) => {
+    let txt = "";
+    for (let i = 0; i < e.results.length; i++) txt += e.results[i][0].transcript + " ";
+    document.getElementById('capBox').value = txt.trim();
+  };
+  speechRec.start();
+  document.getElementById('capBtn').textContent = "Stop Live Captions";
+};
+
+window.exportSrt = async function() {
+  const text = document.getElementById('capBox').value.trim();
+  if (!text) return;
+  const data = await (await fetch('/api/save_srt', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ text }) })).json();
+  document.getElementById('docStatus').textContent = "Exported SRT: " + data.path;
+};
+</script>
+</body>
+</html>
+"""
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, format, *args):
+        pass
+
+    def _json(self, obj, code=200):
+        data = json.dumps(obj).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+        if path == "/":
+            data = HTML.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        elif path == "/api/health":
+            idx = load_unified_index()
+            self._json({"ok": True, "saved_signs": len(load_signs()), "unified_glosses": len(idx), "udp_target": f"{UDP_IP}:{UDP_PORT}"})
+        elif path == "/api/signs":
+            self._json(load_signs())
+        elif path == "/api/dictionary":
+            q = urllib.parse.parse_qs(parsed.query).get("q", [""])[0].strip().lower()
+            idx = load_unified_index()
+            matches = [{"word": w, "tier": v["tier"], "source": v["source"]} for w, v in sorted(idx.items()) if q in w]
+            self._json({"total": len(matches), "matches": matches[:25]})
+        elif path == "/api/targets":
+            try:
+                self._json(bridge_get("/targets"))
+            except Exception as exc:
+                self._json({"targets": [], "error": str(exc)})
+        else:
+            self.send_error(404)
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", 0))
+        body = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
+        if self.path == "/api/signs":
+            signs = [s for s in load_signs() if s.get("word") != body.get("word")]
+            entry = {"word": body["word"]}
+            if "seq" in body:
+                entry["seq"] = body["seq"]
+            if "vec" in body:
+                entry["vec"] = body["vec"]
+            signs.append(entry)
+            save_signs(signs)
+            self._json({"ok": True, "signs": signs})
+        elif self.path == "/api/polish":
+            try:
+                text, ep = polish_gloss_with_llamacpp(body.get("gloss", ""), body.get("face_cue", ""))
+                self._json({"ok": True, "text": text, "endpoint": ep})
+            except Exception as exc:
+                self._json({"ok": False, "error": str(exc)}, 500)
+        elif self.path == "/api/udp_frame":
+            pkt = json.dumps({"hands": body.get("hands", []), "face_cue": body.get("face_cue", "Neutral"), "ts": time.time()}).encode("utf-8")
+            UDP_SOCK.sendto(pkt, (UDP_IP, UDP_PORT))
+            self._json({"ok": True})
+        elif self.path == "/api/type_target":
+            try:
+                res = bridge_post("/send", body)
+                self._json({"ok": True, "result": res})
+            except Exception as exc:
+                self._json({"ok": False, "error": str(exc)}, 500)
+        elif self.path == "/api/save_doc":
+            ts = time.strftime("%Y%m%d_%H%M%S")
+            out = os.path.join(EXPORT_DIR, f"ASL_Document_{ts}.txt")
+            with open(out, "w", encoding="utf-8") as f:
+                f.write(body.get("text", ""))
+            self._json({"ok": True, "path": out})
+        elif self.path == "/api/save_srt":
+            ts = time.strftime("%Y%m%d_%H%M%S")
+            out = os.path.join(EXPORT_DIR, f"ASL_Captions_{ts}.srt")
+            with open(out, "w", encoding="utf-8") as f:
+                f.write(f"1\n00:00:00,000 --> 00:00:10,000\n{body.get('text', '')}\n")
+            self._json({"ok": True, "path": out})
+        else:
+            self.send_error(404)
+
+
+if __name__ == "__main__":
+    socketserver.ThreadingTCPServer.allow_reuse_address = True
+    with socketserver.ThreadingTCPServer(("127.0.0.1", PORT), Handler) as httpd:
+        print(f"Neo Unified ASL Suite listening on http://127.0.0.1:{PORT}")
+        httpd.serve_forever()

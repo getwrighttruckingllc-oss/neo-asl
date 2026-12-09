@@ -1,0 +1,8 @@
+{
+  "port": 8192,
+  "udp_ip": "127.0.0.1",
+  "udp_port": 9999,
+  "llama_endpoints": ["http://127.0.0.1:8095/v1"],
+  "bridge_url": "http://127.0.0.1:8096",
+  "export_dir": "./exports"
+}

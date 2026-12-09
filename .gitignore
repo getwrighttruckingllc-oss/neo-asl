@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+*.bak
+.env
+config.json
+personal_signs.json
+exports/
+wlasl_directory/clips/
+wlasl_directory/data/
+wlasl_directory/samples.json
+spoken-to-signed-translation/
+
+wlasl_directory/frames.json

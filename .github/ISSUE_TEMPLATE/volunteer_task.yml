@@ -1,0 +1,11 @@
+name: Volunteer Task
+description: Propose or claim a volunteer accessibility task
+labels: ["help wanted"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Task Summary
+      description: Which area does this help (ML/MediaPipe, Audio/OS, Blender UDP, or Deaf Testing)?
+    validations:
+      required: true
