@@ -336,15 +336,17 @@ HTML = """<!DOCTYPE html>
       </div>
 
       <div class="card hidden" id="panel-avatar">
-        <div class="title">Live Mirrored Pixar ASL Avatar</div>
+        <div class="title">Live Mirrored 3D Pixar ASL Avatar</div>
         <div class="row" style="margin-bottom:8px;">
-          <select id="avatarChar" onchange="loadAvatarImg()" style="flex:1;">
-            <option value="kerri">Kerri (Pixar)</option>
-            <option value="tom">Tom (Pixar)</option>
+          <select id="avatarChar" onchange="set3DAvatarStyle()" style="flex:1;">
+            <option value="kerri">Kerri (Pixar 3D)</option>
+            <option value="tom">Tom (Pixar 3D)</option>
           </select>
         </div>
-        <canvas id="avatarCanvas" width="640" height="480" style="width:100%; border-radius:10px; background:#0d1117; border:1px solid #30363d; display:block;"></canvas>
-        <div class="status">Mirrors your hands, eyebrows, and mouth 1-to-1 in real time (0 extra GPU VRAM).</div>
+        <div id="avatar3dWrap" style="width:100%; aspect-ratio:4/3; border-radius:10px; overflow:hidden; background:#0d1117; border:1px solid #30363d; position:relative;">
+          <div id="avatarCaption" style="position:absolute; left:0; right:0; bottom:0; padding:8px 12px; background:rgba(13,17,23,0.82); color:#e6edf3; font:bold 13px system-ui,sans-serif; pointer-events:none;">Detected: — | Face: Neutral</div>
+        </div>
+        <div class="status">Real-time 3D skin-shaded head, neck, shoulders, arms, fingers, eyebrows &amp; mouth.</div>
       </div>
     </div>
   </div>
@@ -352,6 +354,7 @@ HTML = """<!DOCTYPE html>
 
 <script type="module">
 import { HandLandmarker, FaceLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js";
 
 let handLandmarker = null, faceLandmarker = null;
 let savedSigns = [], frameBuffer = [];
@@ -372,65 +375,226 @@ window.switchTab = function(name) {
   document.getElementById('mainGrid').style.gridTemplateColumns = showCam ? '1fr 1fr' : '1fr';
 };
 
-let avatarImg = new Image();
-let avatarImgReady = false;
-window.loadAvatarImg = function() {
-  const who = document.getElementById('avatarChar').value;
-  avatarImgReady = false;
-  avatarImg = new Image();
-  avatarImg.onload = () => { avatarImgReady = true; };
-  avatarImg.src = '/api/avatar/' + who + '?t=' + Date.now();
-};
-loadAvatarImg();
-
 const HAND_BONES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+let av3 = null;
+function init3DAvatar() {
+  if (av3) return av3;
+  const wrap = document.getElementById('avatar3dWrap');
+  if (!wrap) return null;
+  const W = wrap.clientWidth || 640, H = wrap.clientHeight || 480;
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x0d1117);
+  const camera = new THREE.PerspectiveCamera(38, W / H, 0.1, 100);
+  camera.position.set(0, 0.45, 3.1);
 
-function drawMirroredAvatar(hRes, fRes) {
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setSize(W, H);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  wrap.insertBefore(renderer.domElement, wrap.firstChild);
+
+  scene.add(new THREE.HemisphereLight(0xfff4e6, 0x1a2238, 1.1));
+  const key = new THREE.DirectionalLight(0xffffff, 1.35);
+  key.position.set(1.5, 2.5, 2.5);
+  scene.add(key);
+  const rim = new THREE.DirectionalLight(0x58a6ff, 0.65);
+  rim.position.set(-2.0, 1.0, -1.5);
+  scene.add(rim);
+
+  const skinMat = new THREE.MeshStandardMaterial({ color: 0xf1c29b, roughness: 0.48, metalness: 0.04 });
+  const shirtMat = new THREE.MeshStandardMaterial({ color: 0x2f5f9e, roughness: 0.72 });
+  const hairMat = new THREE.MeshStandardMaterial({ color: 0x6b3a24, roughness: 0.65 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x1a1d24, roughness: 0.35 });
+  const whiteMat = new THREE.MeshStandardMaterial({ color: 0xfafafa, roughness: 0.25 });
+  const lipMat = new THREE.MeshStandardMaterial({ color: 0xc96b6b, roughness: 0.4 });
+
+  const root = new THREE.Group();
+  scene.add(root);
+
+  // Torso + Shoulders + Neck
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.32, 0.95, 24), shirtMat);
+  torso.position.set(0, -0.45, 0);
+  root.add(torso);
+  const shoulders = new THREE.Mesh(new THREE.CapsuleGeometry(0.18, 0.72, 12, 20), shirtMat);
+  shoulders.rotation.z = Math.PI / 2;
+  shoulders.position.set(0, -0.02, 0);
+  root.add(shoulders);
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.26, 18), skinMat);
+  neck.position.set(0, 0.16, 0);
+  root.add(neck);
+
+  // Head Group
+  const headGroup = new THREE.Group();
+  headGroup.position.set(0, 0.56, 0);
+  root.add(headGroup);
+
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.34, 28, 24), skinMat);
+  head.scale.set(0.94, 1.08, 0.96);
+  headGroup.add(head);
+
+  const hairCap = new THREE.Mesh(new THREE.SphereGeometry(0.355, 24, 20, 0, Math.PI * 2, 0, Math.PI * 0.58), hairMat);
+  hairCap.position.set(0, 0.04, -0.02);
+  headGroup.add(hairCap);
+
+  const bun = new THREE.Mesh(new THREE.SphereGeometry(0.14, 18, 16), hairMat);
+  bun.position.set(0, 0.40, -0.08);
+  headGroup.add(bun);
+
+  const beard = new THREE.Mesh(new THREE.SphereGeometry(0.31, 20, 16, 0, Math.PI * 2, Math.PI * 0.48, Math.PI * 0.52), hairMat);
+  beard.position.set(0, -0.05, 0.03);
+  beard.visible = false;
+  headGroup.add(beard);
+
+  // Eyes + Eyebrows + Mouth
+  [-0.12, 0.12].forEach((ex) => {
+    const eyeW = new THREE.Mesh(new THREE.SphereGeometry(0.055, 14, 12), whiteMat);
+    eyeW.position.set(ex, 0.04, 0.29);
+    headGroup.add(eyeW);
+    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.028, 12, 10), darkMat);
+    pupil.position.set(ex, 0.04, 0.335);
+    headGroup.add(pupil);
+  });
+
+  const leftBrow = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.024, 0.03), hairMat);
+  leftBrow.position.set(-0.12, 0.13, 0.32);
+  headGroup.add(leftBrow);
+  const rightBrow = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.024, 0.03), hairMat);
+  rightBrow.position.set(0.12, 0.13, 0.32);
+  headGroup.add(rightBrow);
+
+  const mouth = new THREE.Mesh(new THREE.SphereGeometry(0.065, 16, 12), lipMat);
+  mouth.scale.set(1.3, 0.45, 0.5);
+  mouth.position.set(0, -0.14, 0.30);
+  headGroup.add(mouth);
+
+  // Arms + Articulated Hands (2 sides)
+  function makeArmAndHand() {
+    const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.065, 1, 14), shirtMat);
+    const elbow = new THREE.Mesh(new THREE.SphereGeometry(0.07, 14, 12), skinMat);
+    const fore = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.048, 1, 14), skinMat);
+    const handGrp = new THREE.Group();
+    const joints = [];
+    const bones = [];
+    for (let i = 0; i < 21; i++) {
+      const r = (i === 0) ? 0.032 : (i % 4 === 0 ? 0.017 : 0.020);
+      const j = new THREE.Mesh(new THREE.SphereGeometry(r, 10, 10), skinMat);
+      handGrp.add(j);
+      joints.push(j);
+    }
+    for (let i = 0; i < HAND_BONES.length; i++) {
+      const b = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 1, 8), skinMat);
+      handGrp.add(b);
+      bones.push(b);
+    }
+    scene.add(upper, elbow, fore, handGrp);
+    return { upper, elbow, fore, handGrp, joints, bones };
+  }
+
+  const leftSide = makeArmAndHand();
+  const rightSide = makeArmAndHand();
+
+  av3 = {
+    scene, camera, renderer,
+    shirtMat, hairMat, bun, beard,
+    headGroup, leftBrow, rightBrow, mouth,
+    leftSide, rightSide,
+    shoulderL: new THREE.Vector3(-0.44, -0.02, 0),
+    shoulderR: new THREE.Vector3(0.44, -0.02, 0),
+  };
+  window.set3DAvatarStyle();
+  renderer.render(scene, camera);
+  return av3;
+}
+
+window.set3DAvatarStyle = function() {
+  if (!av3) return;
+  const who = document.getElementById('avatarChar').value;
+  if (who === 'tom') {
+    av3.shirtMat.color.setHex(0x1e222a);
+    av3.hairMat.color.setHex(0xd8c39e);
+    av3.bun.visible = false;
+    av3.beard.visible = true;
+  } else {
+    av3.shirtMat.color.setHex(0x2f5f9e);
+    av3.hairMat.color.setHex(0x6b3a24);
+    av3.bun.visible = true;
+    av3.beard.visible = false;
+  }
+};
+
+function placeLimb(mesh, p1, p2) {
+  const dir = new THREE.Vector3().subVectors(p2, p1);
+  const len = Math.max(dir.length(), 0.001);
+  mesh.position.copy(p1).addScaledVector(dir, 0.5);
+  mesh.scale.set(1, len, 1);
+  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+}
+
+function update3DAvatar(hRes, fRes) {
   const panel = document.getElementById('panel-avatar');
   if (!panel || panel.classList.contains('hidden')) return;
-  const ac = document.getElementById('avatarCanvas');
-  const actx = ac.getContext('2d');
-  const W = ac.width, H = ac.height;
-  actx.clearRect(0, 0, W, H);
-  const grad = actx.createLinearGradient(0, 0, 0, H);
-  grad.addColorStop(0, '#131b2e'); grad.addColorStop(1, '#0d1117');
-  actx.fillStyle = grad; actx.fillRect(0, 0, W, H);
+  const rig = init3DAvatar();
+  if (!rig) return;
 
-  if (avatarImgReady) {
-    const scale = Math.min((W * 0.72) / avatarImg.width, (H * 0.86) / avatarImg.height);
-    const dw = avatarImg.width * scale, dh = avatarImg.height * scale;
-    actx.drawImage(avatarImg, (W - dw) / 2, H - dh, dw, dh);
-  }
-
+  // Head & Face Blendshapes
   if (fRes.faceLandmarks && fRes.faceLandmarks.length) {
-    const fl = fRes.faceLandmarks[0];
-    actx.fillStyle = '#d29922';
-    for (const idx of FACE_BROW_IDX) { const p = fl[idx]; if (p) { actx.beginPath(); actx.arc((1 - p.x) * W, p.y * H, 3, 0, Math.PI * 2); actx.fill(); } }
-    actx.fillStyle = '#39c5cf';
-    for (const idx of FACE_MOUTH_IDX) { const p = fl[idx]; if (p) { actx.beginPath(); actx.arc((1 - p.x) * W, p.y * H, 2.5, 0, Math.PI * 2); actx.fill(); } }
+    const nose = fRes.faceLandmarks[0][1];
+    if (nose) {
+      rig.headGroup.rotation.y = (0.5 - nose.x) * 0.85;
+      rig.headGroup.rotation.x = (nose.y - 0.45) * 0.65;
+    }
   }
+  if (fRes.faceBlendshapes && fRes.faceBlendshapes.length && fRes.faceBlendshapes[0].categories) {
+    const map = {};
+    for (const c of fRes.faceBlendshapes[0].categories) map[c.categoryName] = c.score;
+    const browUp = Math.max(map.browInnerUp || 0, map.browOuterUpLeft || 0, map.browOuterUpRight || 0);
+    const browDown = Math.max(map.browDownLeft || 0, map.browDownRight || 0);
+    const jawOpen = map.jawOpen || 0;
+    const smile = Math.max(map.mouthSmileLeft || 0, map.mouthSmileRight || 0);
+    const browY = 0.13 + browUp * 0.045 - browDown * 0.03;
+    rig.leftBrow.position.y = browY;
+    rig.rightBrow.position.y = browY;
+    rig.leftBrow.rotation.z = browDown * 0.25 - browUp * 0.12;
+    rig.rightBrow.rotation.z = -browDown * 0.25 + browUp * 0.12;
+    rig.mouth.scale.set(1.25 + smile * 0.45, 0.35 + jawOpen * 0.95, 0.5);
+  }
+
+  // Arms & Articulated 3D Hands
+  const sides = [rig.leftSide, rig.rightSide];
+  const shoulders = [rig.shoulderL, rig.shoulderR];
+  sides.forEach(s => { s.handGrp.visible = false; s.upper.visible = false; s.elbow.visible = false; s.fore.visible = false; });
 
   if (hRes.landmarks && hRes.landmarks.length) {
-    hRes.landmarks.forEach((lms, hIdx) => {
-      actx.strokeStyle = hIdx === 0 ? '#58a6ff' : '#3fb950';
-      actx.lineWidth = 3;
-      for (const [a, b] of HAND_BONES) {
-        actx.beginPath();
-        actx.moveTo((1 - lms[a].x) * W, lms[a].y * H);
-        actx.lineTo((1 - lms[b].x) * W, lms[b].y * H);
-        actx.stroke();
+    hRes.landmarks.forEach((lms, idx) => {
+      if (idx > 1) return;
+      const wX = (0.5 - lms[0].x) * 2.2;
+      const sideIdx = wX < 0 ? 0 : 1;
+      const side = sides[sideIdx];
+      const sh = shoulders[sideIdx];
+      const wrist = new THREE.Vector3(wX, (0.55 - lms[0].y) * 1.65, 0.55 - (lms[0].z || 0) * 1.2);
+      const elbow = new THREE.Vector3().lerpVectors(sh, wrist, 0.48);
+      elbow.y -= 0.26; elbow.z -= 0.12;
+      elbow.x += (sideIdx === 0 ? -0.12 : 0.12);
+
+      side.upper.visible = side.elbow.visible = side.fore.visible = side.handGrp.visible = true;
+      side.elbow.position.copy(elbow);
+      placeLimb(side.upper, sh, elbow);
+      placeLimb(side.fore, elbow, wrist);
+
+      const pts = lms.map(p => new THREE.Vector3(
+        (0.5 - p.x) * 2.2,
+        (0.55 - p.y) * 1.65,
+        0.55 - (p.z || 0) * 1.2
+      ));
+      for (let i = 0; i < 21; i++) side.joints[i].position.copy(pts[i]);
+      for (let i = 0; i < HAND_BONES.length; i++) {
+        const [a, b] = HAND_BONES[i];
+        placeLimb(side.bones[i], pts[a], pts[b]);
       }
-      actx.fillStyle = '#ffffff';
-      for (const p of lms) { actx.beginPath(); actx.arc((1 - p.x) * W, p.y * H, 4.5, 0, Math.PI * 2); actx.fill(); }
     });
   }
 
-  actx.fillStyle = 'rgba(13, 17, 23, 0.82)';
-  actx.fillRect(0, H - 38, W, 38);
-  actx.fillStyle = '#e6edf3';
-  actx.font = 'bold 14px system-ui, sans-serif';
-  const det = document.getElementById('detBadge').textContent;
-  actx.fillText(`${det}  |  Face: ${currentFaceCue}`, 14, H - 14);
+  document.getElementById('avatarCaption').textContent = `${document.getElementById('detBadge').textContent}  |  Face: ${currentFaceCue}`;
+  rig.renderer.render(rig.scene, rig.camera);
 }
 let camStream = null, isPaused = false, animId = null;
 let currentFaceCue = "Neutral", udpCount = 0, speechRec = null;
@@ -625,7 +789,7 @@ window.startCam = async function() {
           gb.value = (gb.value + " " + hit).trim();
         }
       } else { frameBuffer = []; starterCand = ""; starterStreak = 0; prevWrist = null; document.getElementById('detBadge').textContent = "Detected: —"; }
-      drawMirroredAvatar(hRes, fRes);
+      update3DAvatar(hRes, fRes);
     }
     animId = requestAnimationFrame(loop);
   }
