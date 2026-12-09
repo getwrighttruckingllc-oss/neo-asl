@@ -152,6 +152,10 @@ HTML = """<!DOCTYPE html>
   button.blue { background: #1f6feb; }
   button.red { background: #8b2635; }
   .status { font-size: 12px; color: #8b949e; margin-top: 6px; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
+  .tab-btn { background: #21262d; border: 1px solid #30363d; color: #c9d1d9; padding: 8px 14px; border-radius: 8px; font-weight: 600; font-size: 13px; cursor: pointer; }
+  .tab-btn.active { background: #1f6feb; border-color: #1f6feb; color: #fff; }
+  .hidden { display: none !important; }
 </style>
 </head>
 <body>
@@ -159,10 +163,17 @@ HTML = """<!DOCTYPE html>
   <h1>Neo Unified ASL Suite</h1>
   <div class="sub">100% Free &amp; Unlimited ($0) — 3-Tier ASL Recognition + Trinity llama.cpp + Active-Window Typing (:8096) + Call Captions + Blender UDP (:9999)</div>
 
-  <div class="grid">
-    <div>
+  <div class="tabs">
+    <button class="tab-btn active" id="tab-write" onclick="switchTab('write')">1. Sign &amp; Write</button>
+    <button class="tab-btn" id="tab-teach" onclick="switchTab('teach')">2. Teach Signs</button>
+    <button class="tab-btn" id="tab-calls" onclick="switchTab('calls')">3. Type &amp; Calls</button>
+    <button class="tab-btn" id="tab-blender" onclick="switchTab('blender')">4. Blender 3D</button>
+  </div>
+
+  <div class="grid" id="mainGrid">
+    <div id="cameraPanel">
       <div class="card">
-        <div class="title">1. Live Camera, 2-Hand Motion &amp; Face Grammar</div>
+        <div class="title">Live Camera, 2-Hand Motion &amp; Face Grammar</div>
         <div class="cam-wrap">
           <video id="cam" autoplay playsinline muted></video>
           <canvas id="overlay"></canvas>
@@ -176,36 +187,20 @@ HTML = """<!DOCTYPE html>
           <span class="badge" id="detBadge">Detected: —</span>
           <span class="badge face" id="faceBadge">Face: Neutral</span>
         </div>
-        <div class="row">
-          <input id="teachWord" type="text" style="flex:1;" placeholder="Teach Kerri's moving sign (e.g. HELLO, LOVE)">
-          <button id="recBtn" onclick="recordSign()">Record Sign (1.5s)</button>
-        </div>
-        <div class="row">
-          <input id="dictSearch" type="text" style="flex:1;" placeholder="Search 2,005-word ASL dictionary..." oninput="searchDict()">
-          <span class="status" id="dictRes">Personal signs: <span id="signCount">0</span></span>
-        </div>
         <div class="status" id="camStatus">Ready.</div>
-      </div>
-
-      <div class="card">
-        <div class="title">Mode C — Blender UDP Broadcaster (127.0.0.1:9999)</div>
-        <div class="row">
-          <label><input type="checkbox" id="udpToggle"> Stream live hand &amp; face landmarks to Blender</label>
-          <span class="status" id="udpStatus">Packets: 0</span>
-        </div>
       </div>
     </div>
 
     <div>
-      <div class="card">
-        <div class="title">2. ASL Gloss Stream &amp; Clean Written Document</div>
-        <textarea id="glossBox" rows="3" placeholder="Recognized ASL signs appear here..."></textarea>
+      <div class="card" id="panel-write">
+        <div class="title">ASL Gloss Stream &amp; Clean Written Document</div>
+        <textarea id="glossBox" rows="3" placeholder="Recognized or typed ASL signs appear here..."></textarea>
         <div class="row">
           <button class="blue" onclick="polishText()">Polish to English (Trinity llama.cpp)</button>
           <button class="sec" onclick="undoLastSign()">Undo Last Sign</button>
           <button class="sec" onclick="clearAll()">Clear</button>
         </div>
-        <textarea id="docBox" rows="5" style="margin-top:8px;" placeholder="Polished written English appears here..."></textarea>
+        <textarea id="docBox" rows="6" style="margin-top:8px;" placeholder="Polished written English appears here..."></textarea>
         <div class="row">
           <button onclick="saveDoc()">Save .txt</button>
           <button class="sec" onclick="copyDoc()">Copy</button>
@@ -213,32 +208,57 @@ HTML = """<!DOCTYPE html>
         <div class="status" id="docStatus">Ready.</div>
       </div>
 
-      <div class="card">
-        <div class="title">Mode A — Type Into Active Window / Form (:8096)</div>
+      <div class="card hidden" id="panel-teach">
+        <div class="title">Teach Personal Signs &amp; Search Dictionary</div>
         <div class="row">
-          <select id="winTarget" style="flex:1;"><option value="">(Click Refresh Windows)</option></select>
-          <button class="sec" onclick="refreshWindows()">Refresh</button>
+          <input id="teachWord" type="text" style="flex:1;" placeholder="Teach Kerri's moving sign (e.g. HELLO, LOVE)">
+          <button id="recBtn" onclick="recordSign()">Record Sign (1.5s)</button>
         </div>
         <div class="row">
-          <button class="blue" onclick="typeIntoTarget()">Type Document Into Target</button>
-          <button class="sec" onclick="sendKey('Tab')">Tab</button>
-          <button class="sec" onclick="sendKey('BackSpace')">Backspace</button>
-          <button class="red" onclick="sendKeyConfirm('Return')">Enter (Confirm)</button>
+          <label style="font-size:12px; color:#c9d1d9;"><input type="checkbox" id="starterToggle"> Enable built-in starter guesses (only when held steady)</label>
         </div>
-        <div class="status" id="typeStatus">Bridge :8096 ready.</div>
+        <div class="row">
+          <input id="dictSearch" type="text" style="flex:1;" placeholder="Search 2,005-word ASL dictionary..." oninput="searchDict()">
+          <span class="status" id="dictRes">Personal signs: <span id="signCount">0</span></span>
+        </div>
       </div>
 
-      <div class="card">
-        <div class="title">Mode B — Two-Way Call TTS &amp; Unlimited Live Captions</div>
-        <div class="row">
-          <select id="audioSink" style="flex:1;"><option value="">Default Audio Output</option></select>
-          <button class="blue" onclick="speakDoc()">Speak Out Loud</button>
+      <div class="hidden" id="panel-calls">
+        <div class="card">
+          <div class="title">Mode A — Type Into Active Window / Form (:8096)</div>
+          <div class="row">
+            <select id="winTarget" style="flex:1;"><option value="">(Click Refresh Windows)</option></select>
+            <button class="sec" onclick="refreshWindows()">Refresh</button>
+          </div>
+          <div class="row">
+            <button class="blue" onclick="typeIntoTarget()">Type Document Into Target</button>
+            <button class="sec" onclick="sendKey('Tab')">Tab</button>
+            <button class="sec" onclick="sendKey('BackSpace')">Backspace</button>
+            <button class="red" onclick="sendKeyConfirm('Return')">Enter (Confirm)</button>
+          </div>
+          <div class="status" id="typeStatus">Bridge :8096 ready.</div>
         </div>
-        <div class="row">
-          <button class="sec" id="capBtn" onclick="toggleCaptions()">Start Live Captions (Mic/Call)</button>
-          <button class="sec" onclick="exportSrt()">Export .srt</button>
+
+        <div class="card">
+          <div class="title">Mode B — Two-Way Call TTS &amp; Unlimited Live Captions</div>
+          <div class="row">
+            <select id="audioSink" style="flex:1;"><option value="">Default Audio Output</option></select>
+            <button class="blue" onclick="speakDoc()">Speak Out Loud</button>
+          </div>
+          <div class="row">
+            <button class="sec" id="capBtn" onclick="toggleCaptions()">Start Live Captions (Mic/Call)</button>
+            <button class="sec" onclick="exportSrt()">Export .srt</button>
+          </div>
+          <textarea id="capBox" rows="4" style="margin-top:8px;" placeholder="Unlimited live incoming speech captions appear here..."></textarea>
         </div>
-        <textarea id="capBox" rows="3" style="margin-top:8px;" placeholder="Unlimited live incoming speech captions appear here..."></textarea>
+      </div>
+
+      <div class="card hidden" id="panel-blender">
+        <div class="title">Mode C — Blender UDP Broadcaster (127.0.0.1:9999)</div>
+        <div class="row">
+          <label><input type="checkbox" id="udpToggle"> Stream live hand &amp; face landmarks to Blender</label>
+          <span class="status" id="udpStatus">Packets: 0</span>
+        </div>
       </div>
     </div>
   </div>
@@ -251,7 +271,19 @@ let handLandmarker = null, faceLandmarker = null;
 let savedSigns = [], frameBuffer = [];
 const SEQ_LEN = 16;
 let recordingFrames = null, lastWord = "", lastWordAt = 0;
-let starterCand = "", starterStreak = 0;
+let starterCand = "", starterStreak = 0, prevWrist = null;
+const FACE_BROW_IDX = [70,63,105,66,107,336,296,334,293,300];
+const FACE_MOUTH_IDX = [61,146,91,181,84,17,314,405,321,375,291,185,40,39,37,0,267,269,270,409,78,308,13,14];
+
+window.switchTab = function(name) {
+  ['write','teach','calls','blender'].forEach(t => {
+    document.getElementById('tab-' + t).classList.toggle('active', t === name);
+    document.getElementById('panel-' + t).classList.toggle('hidden', t !== name);
+  });
+  const showCam = (name === 'write' || name === 'teach');
+  document.getElementById('cameraPanel').classList.toggle('hidden', !showCam);
+  document.getElementById('mainGrid').style.gridTemplateColumns = showCam ? '1fr 1fr' : '1fr';
+};
 let camStream = null, isPaused = false, animId = null;
 let currentFaceCue = "Neutral", udpCount = 0, speechRec = null;
 
@@ -341,10 +373,16 @@ function detectFaceCue(blendshapes) {
   for (const c of blendshapes[0].categories) map[c.categoryName] = c.score;
   const browUp = Math.max(map.browInnerUp || 0, map.browOuterUpLeft || 0, map.browOuterUpRight || 0);
   const browDown = Math.max(map.browDownLeft || 0, map.browDownRight || 0);
+  const cheekPuff = map.cheekPuff || 0;
+  const jawOpen = map.jawOpen || 0;
   const smile = Math.max(map.mouthSmileLeft || 0, map.mouthSmileRight || 0);
-  if (browUp > 0.42) return "Question (Eyebrows Up)";
-  if (browDown > 0.42) return "WH-Question (Furrowed)";
-  if (smile > 0.45) return "Smiling / Warm";
+  const frown = Math.max(map.mouthFrownLeft || 0, map.mouthFrownRight || 0);
+  if (browUp > 0.40) return "Question (Eyebrows Up)";
+  if (browDown > 0.40) return "WH-Question (Furrowed)";
+  if (cheekPuff > 0.35) return "Cheek Puff / Emphasis";
+  if (jawOpen > 0.30) return "Mouth Open / Speaking";
+  if (smile > 0.42) return "Smiling (Corners Up)";
+  if (frown > 0.38) return "Frown (Corners Down)";
   return "Neutral";
 }
 
@@ -374,6 +412,13 @@ window.startCam = async function() {
       const ts = performance.now();
       const hRes = handLandmarker.detectForVideo(video, ts);
       const fRes = faceLandmarker.detectForVideo(video, ts);
+      if (fRes.faceLandmarks && fRes.faceLandmarks.length) {
+        const fl = fRes.faceLandmarks[0];
+        ctx.fillStyle = "#d29922";
+        for (const idx of FACE_BROW_IDX) { const p = fl[idx]; if (p) { ctx.beginPath(); ctx.arc(p.x * canvas.width, p.y * canvas.height, 2.5, 0, Math.PI * 2); ctx.fill(); } }
+        ctx.fillStyle = "#39c5cf";
+        for (const idx of FACE_MOUTH_IDX) { const p = fl[idx]; if (p) { ctx.beginPath(); ctx.arc(p.x * canvas.width, p.y * canvas.height, 2.5, 0, Math.PI * 2); ctx.fill(); } }
+      }
       if (fRes.faceBlendshapes) {
         currentFaceCue = detectFaceCue(fRes.faceBlendshapes);
         document.getElementById('faceBadge').textContent = "Face: " + currentFaceCue;
@@ -391,22 +436,26 @@ window.startCam = async function() {
           udpCount++; document.getElementById('udpStatus').textContent = "Packets: " + udpCount;
         }
         let hit = matchSign(frameBuffer, twoVec.slice(0, 63));
-        if (!hit && hRes.landmarks.length > 0) {
+        const starterOn = document.getElementById('starterToggle') && document.getElementById('starterToggle').checked;
+        if (!hit && starterOn && hRes.landmarks.length > 0) {
+          const w = hRes.landmarks[0][0];
+          const moved = prevWrist ? Math.hypot(w.x - prevWrist.x, w.y - prevWrist.y) : 1;
+          prevWrist = { x: w.x, y: w.y };
           const cand = detectStarterSign(hRes.landmarks[0]);
-          if (cand && cand === starterCand) { starterStreak++; }
-          else { starterCand = cand || ""; starterStreak = cand ? 1 : 0; }
-          if (starterStreak >= 10) hit = cand;
+          if (cand && moved < 0.018 && cand === starterCand) { starterStreak++; }
+          else { starterCand = (cand && moved < 0.018) ? cand : ""; starterStreak = starterCand ? 1 : 0; }
+          if (starterStreak >= 22) hit = cand;
         } else {
-          starterCand = ""; starterStreak = 0;
+          starterCand = ""; starterStreak = 0; prevWrist = null;
         }
         document.getElementById('detBadge').textContent = "Detected: " + (hit || "Signing...");
         const now = Date.now();
-        if (hit && recordingFrames === null && (hit !== lastWord || now - lastWordAt > 1500)) {
+        if (hit && recordingFrames === null && (hit !== lastWord || now - lastWordAt > 1800)) {
           lastWord = hit; lastWordAt = now;
           const gb = document.getElementById('glossBox');
           gb.value = (gb.value + " " + hit).trim();
         }
-      } else { frameBuffer = []; starterCand = ""; starterStreak = 0; document.getElementById('detBadge').textContent = "Detected: —"; }
+      } else { frameBuffer = []; starterCand = ""; starterStreak = 0; prevWrist = null; document.getElementById('detBadge').textContent = "Detected: —"; }
     }
     animId = requestAnimationFrame(loop);
   }
