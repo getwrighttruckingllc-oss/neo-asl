@@ -608,11 +608,13 @@ function update3DAvatar(hRes, fRes, pRes) {
   if (!rig) return;
 
   // Head, Torso & Face Blendshapes
+  let refNoseY = 0.45;
   if (fRes.faceLandmarks && fRes.faceLandmarks.length) {
     const fl = fRes.faceLandmarks[0];
     const nose = fl[1];
     const eyeL = fl[33], eyeR = fl[263];
     if (nose) {
+      refNoseY = nose.y;
       rig.root.position.x = (0.5 - nose.x) * 1.35;
       rig.root.position.y = (0.45 - nose.y) * 0.45;
       rig.headGroup.rotation.y = (nose.x - 0.5) * 1.05;
@@ -657,14 +659,15 @@ function update3DAvatar(hRes, fRes, pRes) {
       const sh = shoulders[sideIdx];
       side.lastSeen = nowMs;
 
-      const targetWrist = new THREE.Vector3(wX, (0.38 - lms[0].y) * 1.9, 0.65 - (lms[0].z || 0) * 1.4);
+      const wy = (rig.root.position.y + 0.54) + (refNoseY - lms[0].y) * 2.2;
+      const targetWrist = new THREE.Vector3(wX, wy, 0.65 - (lms[0].z || 0) * 1.4);
       let targetElbow = new THREE.Vector3().lerpVectors(sh, targetWrist, 0.48);
       targetElbow.y -= 0.26; targetElbow.z -= 0.12;
       targetElbow.x += (sideIdx === 0 ? -0.12 : 0.12);
       if (pRes && pRes.landmarks && pRes.landmarks.length) {
         const pl = pRes.landmarks[0];
-        const cand13 = pl[13] && (pl[13].visibility || 1) > 0.4 ? new THREE.Vector3((0.5 - pl[13].x) * 2.6, (0.38 - pl[13].y) * 1.9, 0.25 - (pl[13].z || 0) * 1.0) : null;
-        const cand14 = pl[14] && (pl[14].visibility || 1) > 0.4 ? new THREE.Vector3((0.5 - pl[14].x) * 2.6, (0.38 - pl[14].y) * 1.9, 0.25 - (pl[14].z || 0) * 1.0) : null;
+        const cand13 = pl[13] && (pl[13].visibility || 1) > 0.4 ? new THREE.Vector3((0.5 - pl[13].x) * 2.6, (rig.root.position.y + 0.54) + (refNoseY - pl[13].y) * 2.2, 0.25 - (pl[13].z || 0) * 1.0) : null;
+        const cand14 = pl[14] && (pl[14].visibility || 1) > 0.4 ? new THREE.Vector3((0.5 - pl[14].x) * 2.6, (rig.root.position.y + 0.54) + (refNoseY - pl[14].y) * 2.2, 0.25 - (pl[14].z || 0) * 1.0) : null;
         if (cand13 && cand14) {
           targetElbow = cand13.distanceTo(sh) < cand14.distanceTo(sh) ? cand13 : cand14;
         } else if (cand13 && Math.sign(cand13.x - rig.root.position.x) === side.sideSign) {
