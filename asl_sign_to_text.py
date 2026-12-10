@@ -353,10 +353,10 @@ HTML = """<!DOCTYPE html>
 </div>
 
 <script type="module">
-import { HandLandmarker, FaceLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+import { HandLandmarker, FaceLandmarker, PoseLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js";
 
-let handLandmarker = null, faceLandmarker = null;
+let handLandmarker = null, faceLandmarker = null, poseLandmarker = null;
 let savedSigns = [], frameBuffer = [];
 const SEQ_LEN = 16;
 let recordingFrames = null, pendingSignFrames = [], lastWord = "", lastWordAt = 0;
@@ -548,7 +548,7 @@ function placeLimb(mesh, p1, p2) {
   mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
 }
 
-function update3DAvatar(hRes, fRes) {
+function update3DAvatar(hRes, fRes, pRes) {
   const panel = document.getElementById('panel-avatar');
   if (!panel || panel.classList.contains('hidden')) return;
   const rig = init3DAvatar();
@@ -567,8 +567,8 @@ function update3DAvatar(hRes, fRes) {
     }
     if (eyeL && eyeR) {
       const roll = Math.atan2(eyeR.y - eyeL.y, eyeR.x - eyeL.x);
-      rig.headGroup.rotation.z = roll * 0.85;
-      rig.root.rotation.z = roll * 0.25;
+      rig.headGroup.rotation.z = -roll * 0.85;
+      rig.root.rotation.z = -roll * 0.25;
     }
     rig.shoulderL.set(rig.root.position.x - 0.44, rig.root.position.y - 0.02, 0);
     rig.shoulderR.set(rig.root.position.x + 0.44, rig.root.position.y - 0.02, 0);
@@ -605,9 +605,17 @@ function update3DAvatar(hRes, fRes) {
       side.lastSeen = nowMs;
 
       const targetWrist = new THREE.Vector3(wX, (0.38 - lms[0].y) * 1.9, 0.65 - (lms[0].z || 0) * 1.4);
-      const targetElbow = new THREE.Vector3().lerpVectors(sh, targetWrist, 0.48);
+      let targetElbow = new THREE.Vector3().lerpVectors(sh, targetWrist, 0.48);
       targetElbow.y -= 0.26; targetElbow.z -= 0.12;
       targetElbow.x += (sideIdx === 0 ? -0.12 : 0.12);
+      if (pRes && pRes.landmarks && pRes.landmarks.length) {
+        const pl = pRes.landmarks[0];
+        const eLm = pl[sideIdx === 0 ? 11 : 12] && pl[sideIdx === 0 ? 13 : 14];
+        const poseElbow = pl[sideIdx === 0 ? 13 : 14];
+        if (poseElbow && (poseElbow.visibility || 1) > 0.4) {
+          targetElbow = new THREE.Vector3((poseElbow.x - 0.5) * 2.6, (0.38 - poseElbow.y) * 1.9, 0.25 - (poseElbow.z || 0) * 1.0);
+        }
+      }
 
       const jumpDist = targetWrist.distanceTo(side.smoothWrist);
       const alpha = (jumpDist > 0.65 && (nowMs - side.lastSeen) < 120) ? 0.20 : 0.55;
@@ -768,6 +776,10 @@ window.startCam = async function() {
     baseOptions: { modelAssetPath: "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task" },
     runningMode: "VIDEO", outputFaceBlendshapes: true, numFaces: 1
   });
+  poseLandmarker = await PoseLandmarker.createFromOptions(vision, {
+    baseOptions: { modelAssetPath: "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task" },
+    runningMode: "VIDEO", numPoses: 1
+  });
   document.getElementById('camStatus').textContent = "Live 2-hand + face ASL tracking active!";
 
   function loop() {
@@ -777,6 +789,26 @@ window.startCam = async function() {
       const ts = performance.now();
       const hRes = handLandmarker.detectForVideo(video, ts);
       const fRes = faceLandmarker.detectForVideo(video, ts);
+      const pRes = poseLandmarker ? poseLandmarker.detectForVideo(video, ts) : null;
+      if (pRes && pRes.landmarks && pRes.landmarks.length) {
+        const pl = pRes.landmarks[0];
+        ctx.strokeStyle = "#f78166"; ctx.lineWidth = 3;
+        [[11,13],[13,15],[12,14],[14,16]].forEach(([a,b]) => {
+          if (pl[a] && pl[b] && (pl[a].visibility || 1) > 0.35 && (pl[b].visibility || 1) > 0.35) {
+            ctx.beginPath();
+            ctx.moveTo(pl[a].x * canvas.width, pl[a].y * canvas.height);
+            ctx.lineTo(pl[b].x * canvas.width, pl[b].y * canvas.height);
+            ctx.stroke();
+          }
+        });
+        ctx.fillStyle = "#f78166";
+        [11, 12, 13, 14, 15, 16].forEach(idx => {
+          const p = pl[idx];
+          if (p && (p.visibility || 1) > 0.35) {
+            ctx.beginPath(); ctx.arc(p.x * canvas.width, p.y * canvas.height, 6, 0, Math.PI * 2); ctx.fill();
+          }
+        });
+      }
       if (fRes.faceLandmarks && fRes.faceLandmarks.length) {
         const fl = fRes.faceLandmarks[0];
         ctx.fillStyle = "#d29922";
@@ -842,7 +874,7 @@ window.startCam = async function() {
           gb.value = (gb.value + " " + hit).trim();
         }
       } else { frameBuffer = []; starterCand = ""; starterStreak = 0; prevWrist = null; document.getElementById('detBadge').textContent = "Detected: —"; }
-      update3DAvatar(hRes, fRes);
+      update3DAvatar(hRes, fRes, pRes);
     }
     animId = requestAnimationFrame(loop);
   }
