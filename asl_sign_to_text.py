@@ -478,7 +478,7 @@ function init3DAvatar() {
   headGroup.add(glassesGrp);
 
   // Arms + Articulated Hands (2 sides)
-  function makeArmAndHand() {
+  function makeArmAndHand(sideSign) {
     const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.065, 1, 14), shirtMat);
     const elbow = new THREE.Mesh(new THREE.SphereGeometry(0.07, 14, 12), skinMat);
     const fore = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.048, 1, 14), skinMat);
@@ -497,11 +497,17 @@ function init3DAvatar() {
       bones.push(b);
     }
     scene.add(upper, elbow, fore, handGrp);
-    return { upper, elbow, fore, handGrp, joints, bones };
+    return {
+      upper, elbow, fore, handGrp, joints, bones,
+      sideSign,
+      lastSeen: 0,
+      smoothWrist: new THREE.Vector3(sideSign * 0.52, -0.55, 0.22),
+      smoothElbow: new THREE.Vector3(sideSign * 0.56, -0.30, 0.02),
+    };
   }
 
-  const leftSide = makeArmAndHand();
-  const rightSide = makeArmAndHand();
+  const leftSide = makeArmAndHand(-1);
+  const rightSide = makeArmAndHand(1);
 
   av3 = {
     scene, camera, renderer, root,
@@ -582,27 +588,32 @@ function update3DAvatar(hRes, fRes) {
     rig.mouth.scale.set(1.20 + smile * 0.50, 0.18 + jawOpen * 2.0, 0.5);
   }
 
-  // Arms & Articulated 3D Hands
+  // Arms & Articulated 3D Hands (always visible, smoothly relaxing when hand leaves frame)
   const sides = [rig.leftSide, rig.rightSide];
   const shoulders = [rig.shoulderL, rig.shoulderR];
-  sides.forEach(s => { s.handGrp.visible = false; s.upper.visible = false; s.elbow.visible = false; s.fore.visible = false; });
+  const seenSide = [false, false];
+  const nowMs = performance.now();
 
   if (hRes.landmarks && hRes.landmarks.length) {
     hRes.landmarks.forEach((lms, idx) => {
       if (idx > 1) return;
       const wX = (0.5 - lms[0].x) * 2.6;
       const sideIdx = wX < 0 ? 0 : 1;
+      seenSide[sideIdx] = true;
       const side = sides[sideIdx];
       const sh = shoulders[sideIdx];
-      const wrist = new THREE.Vector3(wX, (0.38 - lms[0].y) * 1.9, 0.65 - (lms[0].z || 0) * 1.4);
-      const elbow = new THREE.Vector3().lerpVectors(sh, wrist, 0.48);
-      elbow.y -= 0.26; elbow.z -= 0.12;
-      elbow.x += (sideIdx === 0 ? -0.12 : 0.12);
+      side.lastSeen = nowMs;
 
-      side.upper.visible = side.elbow.visible = side.fore.visible = side.handGrp.visible = true;
-      side.elbow.position.copy(elbow);
-      placeLimb(side.upper, sh, elbow);
-      placeLimb(side.fore, elbow, wrist);
+      const targetWrist = new THREE.Vector3(wX, (0.38 - lms[0].y) * 1.9, 0.65 - (lms[0].z || 0) * 1.4);
+      const targetElbow = new THREE.Vector3().lerpVectors(sh, targetWrist, 0.48);
+      targetElbow.y -= 0.26; targetElbow.z -= 0.12;
+      targetElbow.x += (sideIdx === 0 ? -0.12 : 0.12);
+
+      const jumpDist = targetWrist.distanceTo(side.smoothWrist);
+      const alpha = (jumpDist > 0.65 && (nowMs - side.lastSeen) < 120) ? 0.20 : 0.55;
+      side.smoothWrist.lerp(targetWrist, alpha);
+      side.smoothElbow.lerp(targetElbow, alpha);
+      side.handGrp.visible = true;
 
       const pts = lms.map(p => new THREE.Vector3(
         (0.5 - p.x) * 2.6,
@@ -615,6 +626,24 @@ function update3DAvatar(hRes, fRes) {
         placeLimb(side.bones[i], pts[a], pts[b]);
       }
     });
+  }
+
+  for (let i = 0; i < 2; i++) {
+    const side = sides[i];
+    const sh = shoulders[i];
+    if (!seenSide[i]) {
+      if (nowMs - side.lastSeen > 350) {
+        const restWrist = new THREE.Vector3(sh.x + side.sideSign * 0.08, sh.y - 0.55, 0.22);
+        const restElbow = new THREE.Vector3(sh.x + side.sideSign * 0.12, sh.y - 0.28, 0.02);
+        side.smoothWrist.lerp(restWrist, 0.18);
+        side.smoothElbow.lerp(restElbow, 0.18);
+        side.handGrp.visible = false;
+      }
+    }
+    side.upper.visible = side.elbow.visible = side.fore.visible = true;
+    side.elbow.position.copy(side.smoothElbow);
+    placeLimb(side.upper, sh, side.smoothElbow);
+    placeLimb(side.fore, side.smoothElbow, side.smoothWrist);
   }
 
   document.getElementById('avatarCaption').textContent = `${document.getElementById('detBadge').textContent}  |  Face: ${currentFaceCue}`;
