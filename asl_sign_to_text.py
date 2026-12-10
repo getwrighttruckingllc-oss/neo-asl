@@ -407,7 +407,6 @@ function init3DAvatar() {
   const darkMat = new THREE.MeshStandardMaterial({ color: 0x1a1d24, roughness: 0.30 });
   const whiteMat = new THREE.MeshStandardMaterial({ color: 0xfafafa, roughness: 0.22 });
   const irisMat = new THREE.MeshStandardMaterial({ color: 0x3b6ea5, roughness: 0.25 });
-  const cheekMat = new THREE.MeshStandardMaterial({ color: 0xe69588, roughness: 0.55 });
   const teeMat = new THREE.MeshStandardMaterial({ color: 0xeaeef2, roughness: 0.75 });
 
   const root = new THREE.Group();
@@ -454,17 +453,7 @@ function init3DAvatar() {
   beard.visible = false;
   headGroup.add(beard);
 
-  const tomTufts = new THREE.Group();
-  [[-0.12, 0.34, 0.05, 0.11], [0.0, 0.36, 0.07, 0.13], [0.12, 0.34, 0.05, 0.11]].forEach(([tx, ty, tz, tr]) => {
-    const t = new THREE.Mesh(new THREE.SphereGeometry(tr, 14, 12), hairMat);
-    t.position.set(tx, ty, tz);
-    t.scale.set(1.0, 0.75, 1.1);
-    tomTufts.add(t);
-  });
-  tomTufts.visible = false;
-  headGroup.add(tomTufts);
-
-  // Nose, Ears & Rosy Cheeks
+  // Nose & Ears
   const noseMesh = new THREE.Mesh(new THREE.SphereGeometry(0.055, 16, 14), skinMat);
   noseMesh.scale.set(0.85, 0.95, 1.15);
   noseMesh.position.set(0, -0.02, 0.345);
@@ -474,10 +463,6 @@ function init3DAvatar() {
     ear.scale.set(0.55, 1.0, 0.75);
     ear.position.set(ex, 0.0, -0.02);
     headGroup.add(ear);
-    const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 10), cheekMat);
-    cheek.scale.set(1.2, 0.7, 0.35);
-    cheek.position.set(ex * 0.58, -0.08, 0.27);
-    headGroup.add(cheek);
   });
 
   // Big Pixar Eyes (sclera + colored iris + pupil + catchlight)
@@ -568,7 +553,7 @@ function init3DAvatar() {
 
   av3 = {
     scene, camera, renderer, root,
-    shirtMat, hairMat, irisMat, innerTee, bun, beard, tomTufts, glassesGrp,
+    shirtMat, hairMat, irisMat, innerTee, bun, beard, glassesGrp,
     headGroup, leftBrow, rightBrow, mouth,
     leftSide, rightSide,
     shoulderL: new THREE.Vector3(-0.44, -0.02, 0),
@@ -596,7 +581,6 @@ window.set3DAvatarStyle = function() {
     av3.innerTee.visible = false;
     av3.bun.visible = false;
     av3.beard.visible = true;
-    av3.tomTufts.visible = true;
     av3.glassesGrp.visible = true;
   } else {
     av3.shirtMat.color.setHex(0x2f5f9e);
@@ -605,7 +589,6 @@ window.set3DAvatarStyle = function() {
     av3.innerTee.visible = true;
     av3.bun.visible = true;
     av3.beard.visible = false;
-    av3.tomTufts.visible = false;
     av3.glassesGrp.visible = false;
   }
 };
