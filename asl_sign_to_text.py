@@ -560,9 +560,9 @@ function update3DAvatar(hRes, fRes) {
     const nose = fl[1];
     const eyeL = fl[33], eyeR = fl[263];
     if (nose) {
-      rig.root.position.x = (0.5 - nose.x) * 1.35;
+      rig.root.position.x = (nose.x - 0.5) * 1.35;
       rig.root.position.y = (0.45 - nose.y) * 0.45;
-      rig.headGroup.rotation.y = (0.5 - nose.x) * 1.05;
+      rig.headGroup.rotation.y = (nose.x - 0.5) * 1.05;
       rig.headGroup.rotation.x = (nose.y - 0.45) * 0.80;
     }
     if (eyeL && eyeR) {
@@ -597,7 +597,7 @@ function update3DAvatar(hRes, fRes) {
   if (hRes.landmarks && hRes.landmarks.length) {
     hRes.landmarks.forEach((lms, idx) => {
       if (idx > 1) return;
-      const wX = (0.5 - lms[0].x) * 2.6;
+      const wX = (lms[0].x - 0.5) * 2.6;
       const sideIdx = wX < 0 ? 0 : 1;
       seenSide[sideIdx] = true;
       const side = sides[sideIdx];
@@ -616,7 +616,7 @@ function update3DAvatar(hRes, fRes) {
       side.handGrp.visible = true;
 
       const pts = lms.map(p => new THREE.Vector3(
-        (0.5 - p.x) * 2.6,
+        (p.x - 0.5) * 2.6,
         (0.38 - p.y) * 1.9,
         0.65 - (p.z || 0) * 1.4
       ));
