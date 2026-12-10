@@ -622,10 +622,12 @@ function update3DAvatar(hRes, fRes, pRes) {
       side.smoothElbow.lerp(targetElbow, alpha);
       side.handGrp.visible = true;
 
+      const palmSpan = Math.max(Math.hypot(lms[9].x - lms[0].x, lms[9].y - lms[0].y), 0.05);
+      const HAND_SCALE = 0.20;
       const pts = lms.map(p => new THREE.Vector3(
-        (0.5 - p.x) * 2.6,
-        (0.38 - p.y) * 1.9,
-        0.65 - (p.z || 0) * 1.4
+        side.smoothWrist.x + ((lms[0].x - p.x) / palmSpan) * HAND_SCALE,
+        side.smoothWrist.y + ((lms[0].y - p.y) / palmSpan) * HAND_SCALE,
+        side.smoothWrist.z + (((lms[0].z || 0) - (p.z || 0)) / palmSpan) * HAND_SCALE
       ));
       for (let i = 0; i < 21; i++) side.joints[i].position.copy(pts[i]);
       for (let i = 0; i < HAND_BONES.length; i++) {
@@ -639,7 +641,7 @@ function update3DAvatar(hRes, fRes, pRes) {
     const side = sides[i];
     const sh = shoulders[i];
     if (!seenSide[i]) {
-      if (nowMs - side.lastSeen > 350) {
+      if (nowMs - side.lastSeen > 200) {
         const restWrist = new THREE.Vector3(sh.x + side.sideSign * 0.08, sh.y - 0.55, 0.22);
         const restElbow = new THREE.Vector3(sh.x + side.sideSign * 0.12, sh.y - 0.28, 0.02);
         side.smoothWrist.lerp(restWrist, 0.18);
@@ -739,7 +741,7 @@ function detectStarterSign(lms) {
   return null;
 }
 
-function detectFaceCue(blendshapes) {
+function detectFaceCue(blendshapes, headRoll = 0) {
   if (!blendshapes || !blendshapes.length || !blendshapes[0].categories) return "Neutral";
   const map = {};
   for (const c of blendshapes[0].categories) map[c.categoryName] = c.score;
@@ -750,7 +752,7 @@ function detectFaceCue(blendshapes) {
   const smile = Math.max(map.mouthSmileLeft || 0, map.mouthSmileRight || 0);
   const frown = Math.max(map.mouthFrownLeft || 0, map.mouthFrownRight || 0);
   if (browUp > 0.40) return "Question (Eyebrows Up)";
-  if (browDown > 0.40) return "WH-Question (Furrowed)";
+  if (browDown > 0.52 && Math.abs(headRoll) < 0.22) return "WH-Question (Furrowed)";
   if (cheekPuff > 0.35) return "Cheek Puff / Emphasis";
   if (jawOpen > 0.30) return "Mouth Open / Speaking";
   if (smile > 0.42) return "Smiling (Corners Up)";
@@ -808,15 +810,17 @@ window.startCam = async function() {
           }
         });
       }
+      let headRoll = 0;
       if (fRes.faceLandmarks && fRes.faceLandmarks.length) {
         const fl = fRes.faceLandmarks[0];
+        if (fl[33] && fl[263]) headRoll = Math.atan2(fl[263].y - fl[33].y, fl[263].x - fl[33].x);
         ctx.fillStyle = "#d29922";
         for (const idx of FACE_BROW_IDX) { const p = fl[idx]; if (p) { ctx.beginPath(); ctx.arc(p.x * canvas.width, p.y * canvas.height, 2.5, 0, Math.PI * 2); ctx.fill(); } }
         ctx.fillStyle = "#39c5cf";
         for (const idx of FACE_MOUTH_IDX) { const p = fl[idx]; if (p) { ctx.beginPath(); ctx.arc(p.x * canvas.width, p.y * canvas.height, 2.5, 0, Math.PI * 2); ctx.fill(); } }
       }
       if (fRes.faceBlendshapes) {
-        currentFaceCue = detectFaceCue(fRes.faceBlendshapes);
+        currentFaceCue = detectFaceCue(fRes.faceBlendshapes, headRoll);
         document.getElementById('faceBadge').textContent = "Face: " + currentFaceCue;
       }
       if (hRes.landmarks && hRes.landmarks.length) {
