@@ -401,12 +401,14 @@ function init3DAvatar() {
   rim.position.set(-2.0, 1.0, -1.5);
   scene.add(rim);
 
-  const skinMat = new THREE.MeshStandardMaterial({ color: 0xf1c29b, roughness: 0.48, metalness: 0.04 });
+  const skinMat = new THREE.MeshStandardMaterial({ color: 0xf1c29b, roughness: 0.44, metalness: 0.03 });
   const shirtMat = new THREE.MeshStandardMaterial({ color: 0x2f5f9e, roughness: 0.72 });
-  const hairMat = new THREE.MeshStandardMaterial({ color: 0x6b3a24, roughness: 0.65 });
-  const darkMat = new THREE.MeshStandardMaterial({ color: 0x1a1d24, roughness: 0.35 });
-  const whiteMat = new THREE.MeshStandardMaterial({ color: 0xfafafa, roughness: 0.25 });
-  const lipMat = new THREE.MeshStandardMaterial({ color: 0xc96b6b, roughness: 0.4 });
+  const hairMat = new THREE.MeshStandardMaterial({ color: 0x6b3a24, roughness: 0.62 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x1a1d24, roughness: 0.30 });
+  const whiteMat = new THREE.MeshStandardMaterial({ color: 0xfafafa, roughness: 0.22 });
+  const irisMat = new THREE.MeshStandardMaterial({ color: 0x3b6ea5, roughness: 0.25 });
+  const cheekMat = new THREE.MeshStandardMaterial({ color: 0xe69588, roughness: 0.55 });
+  const teeMat = new THREE.MeshStandardMaterial({ color: 0xeaeef2, roughness: 0.75 });
 
   const root = new THREE.Group();
   scene.add(root);
@@ -422,6 +424,12 @@ function init3DAvatar() {
   const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.26, 18), skinMat);
   neck.position.set(0, 0.16, 0);
   root.add(neck);
+
+  // Jacket collar / inner tee detail for Kerri
+  const innerTee = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.14, 0.42, 16), teeMat);
+  innerTee.position.set(0, -0.18, 0.23);
+  innerTee.scale.set(1.0, 1.0, 0.35);
+  root.add(innerTee);
 
   // Head Group
   const headGroup = new THREE.Group();
@@ -440,26 +448,63 @@ function init3DAvatar() {
   bun.position.set(0, 0.40, -0.08);
   headGroup.add(bun);
 
-  const beard = new THREE.Mesh(new THREE.SphereGeometry(0.31, 20, 16, 0, Math.PI * 2, Math.PI * 0.48, Math.PI * 0.52), hairMat);
-  beard.position.set(0, -0.05, 0.03);
+  const beard = new THREE.Mesh(new THREE.SphereGeometry(0.32, 22, 18, 0, Math.PI * 2, Math.PI * 0.46, Math.PI * 0.54), hairMat);
+  beard.position.set(0, -0.07, 0.03);
+  beard.scale.set(0.96, 1.15, 0.96);
   beard.visible = false;
   headGroup.add(beard);
 
-  // Eyes + Eyebrows + Mouth
-  [-0.12, 0.12].forEach((ex) => {
-    const eyeW = new THREE.Mesh(new THREE.SphereGeometry(0.055, 14, 12), whiteMat);
-    eyeW.position.set(ex, 0.04, 0.29);
-    headGroup.add(eyeW);
-    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.028, 12, 10), darkMat);
-    pupil.position.set(ex, 0.04, 0.335);
-    headGroup.add(pupil);
+  const tomTufts = new THREE.Group();
+  [[-0.12, 0.34, 0.05, 0.11], [0.0, 0.36, 0.07, 0.13], [0.12, 0.34, 0.05, 0.11]].forEach(([tx, ty, tz, tr]) => {
+    const t = new THREE.Mesh(new THREE.SphereGeometry(tr, 14, 12), hairMat);
+    t.position.set(tx, ty, tz);
+    t.scale.set(1.0, 0.75, 1.1);
+    tomTufts.add(t);
+  });
+  tomTufts.visible = false;
+  headGroup.add(tomTufts);
+
+  // Nose, Ears & Rosy Cheeks
+  const noseMesh = new THREE.Mesh(new THREE.SphereGeometry(0.055, 16, 14), skinMat);
+  noseMesh.scale.set(0.85, 0.95, 1.15);
+  noseMesh.position.set(0, -0.02, 0.345);
+  headGroup.add(noseMesh);
+  [-0.31, 0.31].forEach((ex) => {
+    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.065, 14, 12), skinMat);
+    ear.scale.set(0.55, 1.0, 0.75);
+    ear.position.set(ex, 0.0, -0.02);
+    headGroup.add(ear);
+    const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 10), cheekMat);
+    cheek.scale.set(1.2, 0.7, 0.35);
+    cheek.position.set(ex * 0.58, -0.08, 0.27);
+    headGroup.add(cheek);
   });
 
-  const leftBrow = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.024, 0.03), hairMat);
-  leftBrow.position.set(-0.12, 0.13, 0.32);
+  // Big Pixar Eyes (sclera + colored iris + pupil + catchlight)
+  [-0.115, 0.115].forEach((ex) => {
+    const eyeW = new THREE.Mesh(new THREE.SphereGeometry(0.065, 16, 14), whiteMat);
+    eyeW.scale.set(1.0, 1.12, 0.7);
+    eyeW.position.set(ex, 0.05, 0.285);
+    headGroup.add(eyeW);
+    const iris = new THREE.Mesh(new THREE.SphereGeometry(0.040, 14, 12), irisMat);
+    iris.scale.set(1.0, 1.05, 0.6);
+    iris.position.set(ex, 0.05, 0.320);
+    headGroup.add(iris);
+    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.022, 12, 10), darkMat);
+    pupil.position.set(ex, 0.05, 0.335);
+    headGroup.add(pupil);
+    const glint = new THREE.Mesh(new THREE.SphereGeometry(0.009, 8, 8), whiteMat);
+    glint.position.set(ex + 0.014, 0.066, 0.348);
+    headGroup.add(glint);
+  });
+
+  const leftBrow = new THREE.Mesh(new THREE.CapsuleGeometry(0.015, 0.085, 6, 10), hairMat);
+  leftBrow.rotation.z = Math.PI / 2;
+  leftBrow.position.set(-0.115, 0.145, 0.315);
   headGroup.add(leftBrow);
-  const rightBrow = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.024, 0.03), hairMat);
-  rightBrow.position.set(0.12, 0.13, 0.32);
+  const rightBrow = new THREE.Mesh(new THREE.CapsuleGeometry(0.015, 0.085, 6, 10), hairMat);
+  rightBrow.rotation.z = Math.PI / 2;
+  rightBrow.position.set(0.115, 0.145, 0.315);
   headGroup.add(rightBrow);
 
   const mouth = new THREE.Mesh(new THREE.SphereGeometry(0.072, 16, 12), new THREE.MeshStandardMaterial({ color: 0x2b0f14, roughness: 0.6 }));
@@ -467,14 +512,22 @@ function init3DAvatar() {
   mouth.position.set(0, -0.14, 0.305);
   headGroup.add(mouth);
 
+  // Open hollow rectangular glasses frames so eyes show clearly behind them
   const glassesGrp = new THREE.Group();
-  const frameL = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.08, 0.025), darkMat);
-  frameL.position.set(-0.12, 0.04, 0.335);
-  const frameR = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.08, 0.025), darkMat);
-  frameR.position.set(0.12, 0.04, 0.335);
-  const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.02, 0.025), darkMat);
-  bridge.position.set(0, 0.05, 0.335);
-  glassesGrp.add(frameL, frameR, bridge);
+  [-0.115, 0.115].forEach((gx) => {
+    const topBar = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.016, 0.022), darkMat);
+    topBar.position.set(gx, 0.095, 0.352);
+    const botBar = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.012, 0.022), darkMat);
+    botBar.position.set(gx, 0.005, 0.352);
+    const lBar = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.095, 0.022), darkMat);
+    lBar.position.set(gx - 0.068, 0.05, 0.352);
+    const rBar = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.095, 0.022), darkMat);
+    rBar.position.set(gx + 0.068, 0.05, 0.352);
+    glassesGrp.add(topBar, botBar, lBar, rBar);
+  });
+  const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.015, 0.022), darkMat);
+  bridge.position.set(0, 0.075, 0.352);
+  glassesGrp.add(bridge);
   glassesGrp.visible = false;
   headGroup.add(glassesGrp);
 
@@ -484,6 +537,9 @@ function init3DAvatar() {
     const elbow = new THREE.Mesh(new THREE.SphereGeometry(0.07, 14, 12), skinMat);
     const fore = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.048, 1, 14), skinMat);
     const handGrp = new THREE.Group();
+    const palmMesh = new THREE.Mesh(new THREE.SphereGeometry(0.055, 14, 12), skinMat);
+    palmMesh.scale.set(1.05, 1.15, 0.52);
+    handGrp.add(palmMesh);
     const joints = [];
     const bones = [];
     for (let i = 0; i < 21; i++) {
@@ -499,7 +555,7 @@ function init3DAvatar() {
     }
     scene.add(upper, elbow, fore, handGrp);
     return {
-      upper, elbow, fore, handGrp, joints, bones,
+      upper, elbow, fore, handGrp, palmMesh, joints, bones,
       sideSign,
       lastSeen: 0,
       smoothWrist: new THREE.Vector3(sideSign * 0.52, -0.55, 0.22),
@@ -512,7 +568,7 @@ function init3DAvatar() {
 
   av3 = {
     scene, camera, renderer, root,
-    shirtMat, hairMat, bun, beard, glassesGrp,
+    shirtMat, hairMat, irisMat, innerTee, bun, beard, tomTufts, glassesGrp,
     headGroup, leftBrow, rightBrow, mouth,
     leftSide, rightSide,
     shoulderL: new THREE.Vector3(-0.44, -0.02, 0),
@@ -536,14 +592,20 @@ window.set3DAvatarStyle = function() {
   if (who === 'tom') {
     av3.shirtMat.color.setHex(0x1e222a);
     av3.hairMat.color.setHex(0xd8c39e);
+    av3.irisMat.color.setHex(0x4b779e);
+    av3.innerTee.visible = false;
     av3.bun.visible = false;
     av3.beard.visible = true;
+    av3.tomTufts.visible = true;
     av3.glassesGrp.visible = true;
   } else {
     av3.shirtMat.color.setHex(0x2f5f9e);
     av3.hairMat.color.setHex(0x6b3a24);
+    av3.irisMat.color.setHex(0x5c3a21);
+    av3.innerTee.visible = true;
     av3.bun.visible = true;
     av3.beard.visible = false;
+    av3.tomTufts.visible = false;
     av3.glassesGrp.visible = false;
   }
 };
@@ -649,6 +711,7 @@ function update3DAvatar(hRes, fRes, pRes) {
         side.smoothWrist.z + (((lms[0].z || 0) - (p.z || 0)) / palmSpan) * HAND_SCALE
       ));
       for (let i = 0; i < 21; i++) side.joints[i].position.copy(pts[i]);
+      side.palmMesh.position.copy(pts[0]).lerp(pts[9], 0.52);
       for (let i = 0; i < HAND_BONES.length; i++) {
         const [a, b] = HAND_BONES[i];
         placeLimb(side.bones[i], pts[a], pts[b]);
