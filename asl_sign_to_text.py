@@ -339,8 +339,8 @@ HTML = """<!DOCTYPE html>
         <div class="title">Live Mirrored 3D Pixar ASL Avatar</div>
         <div class="row" style="margin-bottom:8px;">
           <select id="avatarChar" onchange="set3DAvatarStyle()" style="flex:1;">
+            <option value="tom" selected>Tom (Pixar 3D)</option>
             <option value="kerri">Kerri (Pixar 3D)</option>
-            <option value="tom">Tom (Pixar 3D)</option>
           </select>
         </div>
         <div id="avatar3dWrap" style="width:100%; aspect-ratio:4/3; border-radius:10px; overflow:hidden; background:#0d1117; border:1px solid #30363d; position:relative;">
@@ -384,8 +384,8 @@ function init3DAvatar() {
   const W = wrap.clientWidth || 640, H = wrap.clientHeight || 480;
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x0d1117);
-  const camera = new THREE.PerspectiveCamera(38, W / H, 0.1, 100);
-  camera.position.set(0, 0.45, 3.1);
+  const camera = new THREE.PerspectiveCamera(44, W / H, 0.1, 100);
+  camera.position.set(0, 0.32, 4.35);
 
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setSize(W, H);
@@ -566,11 +566,11 @@ function update3DAvatar(hRes, fRes) {
   if (hRes.landmarks && hRes.landmarks.length) {
     hRes.landmarks.forEach((lms, idx) => {
       if (idx > 1) return;
-      const wX = (0.5 - lms[0].x) * 2.2;
+      const wX = (0.5 - lms[0].x) * 2.6;
       const sideIdx = wX < 0 ? 0 : 1;
       const side = sides[sideIdx];
       const sh = shoulders[sideIdx];
-      const wrist = new THREE.Vector3(wX, (0.55 - lms[0].y) * 1.65, 0.55 - (lms[0].z || 0) * 1.2);
+      const wrist = new THREE.Vector3(wX, (0.38 - lms[0].y) * 1.9, 0.65 - (lms[0].z || 0) * 1.4);
       const elbow = new THREE.Vector3().lerpVectors(sh, wrist, 0.48);
       elbow.y -= 0.26; elbow.z -= 0.12;
       elbow.x += (sideIdx === 0 ? -0.12 : 0.12);
@@ -581,9 +581,9 @@ function update3DAvatar(hRes, fRes) {
       placeLimb(side.fore, elbow, wrist);
 
       const pts = lms.map(p => new THREE.Vector3(
-        (0.5 - p.x) * 2.2,
-        (0.55 - p.y) * 1.65,
-        0.55 - (p.z || 0) * 1.2
+        (0.5 - p.x) * 2.6,
+        (0.38 - p.y) * 1.9,
+        0.65 - (p.z || 0) * 1.4
       ));
       for (let i = 0; i < 21; i++) side.joints[i].position.copy(pts[i]);
       for (let i = 0; i < HAND_BONES.length; i++) {
