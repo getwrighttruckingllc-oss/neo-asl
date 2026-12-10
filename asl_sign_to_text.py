@@ -277,7 +277,7 @@ HTML = """<!DOCTYPE html>
         </div>
         <div class="status" id="teachStatus">1. Click Record Sign -> 2. Stop Recording -> 3. Type or Dictate Word -> 4. Save Sign</div>
         <div class="row">
-          <label style="font-size:12px; color:#c9d1d9;"><input type="checkbox" id="signbartToggle" checked> Enable SignBart-ASL-2730 (2,730 real ASL signs, CPU)</label>
+          <label style="font-size:12px; color:#c9d1d9;"><input type="checkbox" id="signbartToggle"> Enable SignBart-ASL-2730 (2,730 real ASL signs, CPU)</label>
         </div>
         <div class="row">
           <label style="font-size:12px; color:#c9d1d9;"><input type="checkbox" id="starterToggle"> Enable built-in starter guesses (only when held steady)</label>
@@ -358,7 +358,7 @@ import { HandLandmarker, FaceLandmarker, PoseLandmarker, FilesetResolver } from 
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js";
 
 let handLandmarker = null, faceLandmarker = null, poseLandmarker = null;
-let savedSigns = [], frameBuffer = [];
+let savedSigns = [], frameBuffer = [], holisticBuffer = [];
 const SEQ_LEN = 16;
 let recordingFrames = null, pendingSignFrames = [], lastWord = "", lastWordAt = 0;
 let starterCand = "", starterStreak = 0, prevWrist = null;
@@ -879,6 +879,25 @@ window.startCam = async function() {
         });
         const twoVec = encodeTwoHands(hRes.landmarks);
         frameBuffer.push(twoVec); if (frameBuffer.length > SEQ_LEN) frameBuffer.shift();
+
+        // Build 96-float (48 joints x 2) Holistic frame: 6 pose [11..16] + 21 left + 21 right
+        const hVec = new Array(96).fill(0);
+        const pl = (pRes && pRes.landmarks && pRes.landmarks.length) ? pRes.landmarks[0] : null;
+        if (pl) {
+          [11, 12, 13, 14, 15, 16].forEach((pIdx, slot) => {
+            if (pl[pIdx]) { hVec[slot * 2] = pl[pIdx].x; hVec[slot * 2 + 1] = pl[pIdx].y; }
+          });
+        }
+        hRes.landmarks.forEach((lms, idx) => {
+          if (idx > 1) return;
+          const isRight = lms[0].x < 0.5;
+          const offset = isRight ? (6 + 21) : 6;
+          for (let j = 0; j < 21; j++) {
+            hVec[(offset + j) * 2] = lms[j].x;
+            hVec[(offset + j) * 2 + 1] = lms[j].y;
+          }
+        });
+        holisticBuffer.push(hVec); if (holisticBuffer.length > SEQ_LEN) holisticBuffer.shift();
         if (recordingFrames !== null) recordingFrames.push(twoVec);
         if (document.getElementById('udpToggle').checked) {
           fetch('/api/udp_frame', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ hands: [twoVec.slice(0, 63), twoVec.slice(63)], face_cue: currentFaceCue }) });
@@ -886,13 +905,13 @@ window.startCam = async function() {
         }
         let hit = matchSign(frameBuffer, twoVec.slice(0, 63));
         const sbOn = document.getElementById('signbartToggle') && document.getElementById('signbartToggle').checked;
-        if (!hit && sbOn && frameBuffer.length === SEQ_LEN && !sbBusy && (performance.now() - lastSbAt > 450)) {
+        if (!hit && sbOn && holisticBuffer.length === SEQ_LEN && !sbBusy && (performance.now() - lastSbAt > 450)) {
           sbBusy = true;
           lastSbAt = performance.now();
           fetch('/api/signbart_predict', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({ frames: frameBuffer })
+            body: JSON.stringify({ frames: holisticBuffer })
           }).then(r => r.json()).then(res => {
             if (res && res.ok) {
               const pct = Math.round(res.confidence * 100);
@@ -927,7 +946,7 @@ window.startCam = async function() {
           const gb = document.getElementById('glossBox');
           gb.value = (gb.value + " " + hit).trim();
         }
-      } else { frameBuffer = []; starterCand = ""; starterStreak = 0; prevWrist = null; document.getElementById('detBadge').textContent = "Detected: —"; }
+      } else { frameBuffer = []; holisticBuffer = []; starterCand = ""; starterStreak = 0; prevWrist = null; document.getElementById('detBadge').textContent = "Detected: —"; }
       update3DAvatar(hRes, fRes, pRes);
     }
     animId = requestAnimationFrame(loop);

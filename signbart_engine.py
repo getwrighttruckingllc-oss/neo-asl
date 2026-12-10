@@ -115,14 +115,19 @@ class SignBartEngine:
         x_arr = torch.zeros((1, t_len, self.num_joints), dtype=torch.float32)
         y_arr = torch.zeros((1, t_len, self.num_joints), dtype=torch.float32)
 
-        # Map 2-hand 126-dim MediaPipe vector (21 left + 21 right = 42 hand joints)
-        # into the 48-joint SignBart input slots (first 42 slots = 2 hands, remaining 6 = 0).
+        # If 96 floats (48 Holistic joints x 2: 6 pose + 21 left + 21 right), load directly.
+        # Otherwise fall back to 126-float 2-hand vector.
         for t, vec in enumerate(frames_126):
-            for j in range(min(42, self.num_joints)):
-                base = j * 3
-                if base + 1 < len(vec):
-                    x_arr[0, t, j] = float(vec[base])
-                    y_arr[0, t, j] = float(vec[base + 1])
+            if len(vec) == 96:
+                for j in range(min(48, self.num_joints)):
+                    x_arr[0, t, j] = float(vec[j * 2])
+                    y_arr[0, t, j] = float(vec[j * 2 + 1])
+            else:
+                for j in range(min(42, self.num_joints)):
+                    base = j * 3
+                    if base + 1 < len(vec):
+                        x_arr[0, t, j] = float(vec[base])
+                        y_arr[0, t, j] = float(vec[base + 1])
 
         with torch.no_grad():
             logits = self.net(x_arr, y_arr)
