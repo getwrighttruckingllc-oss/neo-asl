@@ -562,7 +562,7 @@ function update3DAvatar(hRes, fRes, pRes) {
     if (nose) {
       rig.root.position.x = (0.5 - nose.x) * 1.35;
       rig.root.position.y = (0.45 - nose.y) * 0.45;
-      rig.headGroup.rotation.y = (0.5 - nose.x) * 1.05;
+      rig.headGroup.rotation.y = (nose.x - 0.5) * 1.05;
       rig.headGroup.rotation.x = (nose.y - 0.45) * 0.80;
     }
     if (eyeL && eyeR) {
