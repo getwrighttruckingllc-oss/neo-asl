@@ -610,9 +610,14 @@ function update3DAvatar(hRes, fRes, pRes) {
       targetElbow.x += (sideIdx === 0 ? -0.12 : 0.12);
       if (pRes && pRes.landmarks && pRes.landmarks.length) {
         const pl = pRes.landmarks[0];
-        const poseElbow = pl[sideIdx === 0 ? 14 : 13];
-        if (poseElbow && (poseElbow.visibility || 1) > 0.4) {
-          targetElbow = new THREE.Vector3((0.5 - poseElbow.x) * 2.6, (0.38 - poseElbow.y) * 1.9, 0.25 - (poseElbow.z || 0) * 1.0);
+        const cand13 = pl[13] && (pl[13].visibility || 1) > 0.4 ? new THREE.Vector3((0.5 - pl[13].x) * 2.6, (0.38 - pl[13].y) * 1.9, 0.25 - (pl[13].z || 0) * 1.0) : null;
+        const cand14 = pl[14] && (pl[14].visibility || 1) > 0.4 ? new THREE.Vector3((0.5 - pl[14].x) * 2.6, (0.38 - pl[14].y) * 1.9, 0.25 - (pl[14].z || 0) * 1.0) : null;
+        if (cand13 && cand14) {
+          targetElbow = cand13.distanceTo(sh) < cand14.distanceTo(sh) ? cand13 : cand14;
+        } else if (cand13 && Math.sign(cand13.x - rig.root.position.x) === side.sideSign) {
+          targetElbow = cand13;
+        } else if (cand14 && Math.sign(cand14.x - rig.root.position.x) === side.sideSign) {
+          targetElbow = cand14;
         }
       }
       const upperDir = new THREE.Vector3().subVectors(targetElbow, sh);
