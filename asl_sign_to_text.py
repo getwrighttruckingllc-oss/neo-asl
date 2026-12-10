@@ -567,8 +567,8 @@ function update3DAvatar(hRes, fRes, pRes) {
     }
     if (eyeL && eyeR) {
       const roll = Math.atan2(eyeR.y - eyeL.y, eyeR.x - eyeL.x);
-      rig.headGroup.rotation.z = -roll * 0.85;
-      rig.root.rotation.z = -roll * 0.25;
+      rig.headGroup.rotation.z = roll * 0.85;
+      rig.root.rotation.z = roll * 0.25;
     }
     rig.shoulderL.set(rig.root.position.x - 0.44, rig.root.position.y - 0.02, 0);
     rig.shoulderR.set(rig.root.position.x + 0.44, rig.root.position.y - 0.02, 0);
@@ -802,25 +802,6 @@ window.startCam = async function() {
       const hRes = handLandmarker.detectForVideo(video, ts);
       const fRes = faceLandmarker.detectForVideo(video, ts);
       const pRes = poseLandmarker ? poseLandmarker.detectForVideo(video, ts) : null;
-      if (pRes && pRes.landmarks && pRes.landmarks.length) {
-        const pl = pRes.landmarks[0];
-        ctx.strokeStyle = "#f78166"; ctx.lineWidth = 3;
-        [[11,13],[13,15],[12,14],[14,16]].forEach(([a,b]) => {
-          if (pl[a] && pl[b] && (pl[a].visibility || 1) > 0.35 && (pl[b].visibility || 1) > 0.35) {
-            ctx.beginPath();
-            ctx.moveTo(pl[a].x * canvas.width, pl[a].y * canvas.height);
-            ctx.lineTo(pl[b].x * canvas.width, pl[b].y * canvas.height);
-            ctx.stroke();
-          }
-        });
-        ctx.fillStyle = "#f78166";
-        [11, 12, 13, 14, 15, 16].forEach(idx => {
-          const p = pl[idx];
-          if (p && (p.visibility || 1) > 0.35) {
-            ctx.beginPath(); ctx.arc(p.x * canvas.width, p.y * canvas.height, 6, 0, Math.PI * 2); ctx.fill();
-          }
-        });
-      }
       let headRoll = 0;
       if (fRes.faceLandmarks && fRes.faceLandmarks.length) {
         const fl = fRes.faceLandmarks[0];
