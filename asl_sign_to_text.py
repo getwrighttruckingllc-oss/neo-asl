@@ -362,7 +362,7 @@ let savedSigns = [], frameBuffer = [];
 const SEQ_LEN = 16;
 let recordingFrames = null, pendingSignFrames = [], lastWord = "", lastWordAt = 0;
 let starterCand = "", starterStreak = 0, prevWrist = null;
-let lastSbAt = 0, sbBusy = false;
+let lastSbAt = 0, sbBusy = false, lastSbLabel = "", sbStreak = 0;
 const FACE_BROW_IDX = [70,63,105,66,107,336,296,334,293,300];
 const FACE_MOUTH_IDX = [61,146,91,181,84,17,314,405,321,375,291,185,40,39,37,0,267,269,270,409,78,308,13,14];
 
@@ -894,12 +894,14 @@ window.startCam = async function() {
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({ frames: frameBuffer })
           }).then(r => r.json()).then(res => {
-            if (res && res.ok && res.confidence >= 0.55) {
+            if (res && res.ok) {
               const pct = Math.round(res.confidence * 100);
               document.getElementById('detBadge').textContent = `Detected: ${res.label} (${pct}%)`;
+              if (res.confidence >= 0.22 && res.label === lastSbLabel) { sbStreak++; }
+              else { lastSbLabel = res.label; sbStreak = res.confidence >= 0.22 ? 1 : 0; }
               const nowSb = Date.now();
-              if (recordingFrames === null && (res.label !== lastWord || nowSb - lastWordAt > 1800)) {
-                lastWord = res.label; lastWordAt = nowSb;
+              if ((sbStreak >= 2 || res.confidence >= 0.40) && recordingFrames === null && (res.label !== lastWord || nowSb - lastWordAt > 1800)) {
+                lastWord = res.label; lastWordAt = nowSb; sbStreak = 0;
                 const gb = document.getElementById('glossBox');
                 gb.value = (gb.value + " " + res.label).trim();
               }
