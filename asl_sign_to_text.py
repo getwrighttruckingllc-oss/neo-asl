@@ -342,7 +342,7 @@ HTML = """<!DOCTYPE html>
             <option value="tom" selected>Tom (Pixar 3D)</option>
             <option value="kerri">Kerri (Pixar 3D)</option>
           </select>
-          <label style="font-size:12px; color:#c9d1d9; white-space:nowrap;"><input type="checkbox" id="mirror3dToggle" checked onchange="apply3DMirror()"> Mirror 3D</label>
+          <label style="font-size:12px; color:#c9d1d9; white-space:nowrap;"><input type="checkbox" id="mirror3dToggle" onchange="apply3DMirror()"> Mirror 3D</label>
         </div>
         <div id="avatar3dWrap" style="width:100%; aspect-ratio:4/3; border-radius:10px; overflow:hidden; background:#0d1117; border:1px solid #30363d; position:relative;">
           <div id="avatarCaption" style="position:absolute; left:0; right:0; bottom:0; padding:8px 12px; background:rgba(13,17,23,0.82); color:#e6edf3; font:bold 13px system-ui,sans-serif; pointer-events:none;">Detected: — | Face: Neutral</div>
