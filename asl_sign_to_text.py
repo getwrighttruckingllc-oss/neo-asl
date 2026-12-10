@@ -461,10 +461,21 @@ function init3DAvatar() {
   rightBrow.position.set(0.12, 0.13, 0.32);
   headGroup.add(rightBrow);
 
-  const mouth = new THREE.Mesh(new THREE.SphereGeometry(0.065, 16, 12), lipMat);
-  mouth.scale.set(1.3, 0.45, 0.5);
-  mouth.position.set(0, -0.14, 0.30);
+  const mouth = new THREE.Mesh(new THREE.SphereGeometry(0.072, 16, 12), new THREE.MeshStandardMaterial({ color: 0x2b0f14, roughness: 0.6 }));
+  mouth.scale.set(1.25, 0.20, 0.5);
+  mouth.position.set(0, -0.14, 0.305);
   headGroup.add(mouth);
+
+  const glassesGrp = new THREE.Group();
+  const frameL = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.08, 0.025), darkMat);
+  frameL.position.set(-0.12, 0.04, 0.335);
+  const frameR = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.08, 0.025), darkMat);
+  frameR.position.set(0.12, 0.04, 0.335);
+  const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.02, 0.025), darkMat);
+  bridge.position.set(0, 0.05, 0.335);
+  glassesGrp.add(frameL, frameR, bridge);
+  glassesGrp.visible = false;
+  headGroup.add(glassesGrp);
 
   // Arms + Articulated Hands (2 sides)
   function makeArmAndHand() {
@@ -493,8 +504,8 @@ function init3DAvatar() {
   const rightSide = makeArmAndHand();
 
   av3 = {
-    scene, camera, renderer,
-    shirtMat, hairMat, bun, beard,
+    scene, camera, renderer, root,
+    shirtMat, hairMat, bun, beard, glassesGrp,
     headGroup, leftBrow, rightBrow, mouth,
     leftSide, rightSide,
     shoulderL: new THREE.Vector3(-0.44, -0.02, 0),
@@ -513,11 +524,13 @@ window.set3DAvatarStyle = function() {
     av3.hairMat.color.setHex(0xd8c39e);
     av3.bun.visible = false;
     av3.beard.visible = true;
+    av3.glassesGrp.visible = true;
   } else {
     av3.shirtMat.color.setHex(0x2f5f9e);
     av3.hairMat.color.setHex(0x6b3a24);
     av3.bun.visible = true;
     av3.beard.visible = false;
+    av3.glassesGrp.visible = false;
   }
 };
 
@@ -535,13 +548,24 @@ function update3DAvatar(hRes, fRes) {
   const rig = init3DAvatar();
   if (!rig) return;
 
-  // Head & Face Blendshapes
+  // Head, Torso & Face Blendshapes
   if (fRes.faceLandmarks && fRes.faceLandmarks.length) {
-    const nose = fRes.faceLandmarks[0][1];
+    const fl = fRes.faceLandmarks[0];
+    const nose = fl[1];
+    const eyeL = fl[33], eyeR = fl[263];
     if (nose) {
-      rig.headGroup.rotation.y = (0.5 - nose.x) * 0.85;
-      rig.headGroup.rotation.x = (nose.y - 0.45) * 0.65;
+      rig.root.position.x = (0.5 - nose.x) * 1.35;
+      rig.root.position.y = (0.45 - nose.y) * 0.45;
+      rig.headGroup.rotation.y = (0.5 - nose.x) * 1.05;
+      rig.headGroup.rotation.x = (nose.y - 0.45) * 0.80;
     }
+    if (eyeL && eyeR) {
+      const roll = Math.atan2(eyeR.y - eyeL.y, eyeR.x - eyeL.x);
+      rig.headGroup.rotation.z = roll * 0.85;
+      rig.root.rotation.z = roll * 0.25;
+    }
+    rig.shoulderL.set(rig.root.position.x - 0.44, rig.root.position.y - 0.02, 0);
+    rig.shoulderR.set(rig.root.position.x + 0.44, rig.root.position.y - 0.02, 0);
   }
   if (fRes.faceBlendshapes && fRes.faceBlendshapes.length && fRes.faceBlendshapes[0].categories) {
     const map = {};
@@ -550,12 +574,12 @@ function update3DAvatar(hRes, fRes) {
     const browDown = Math.max(map.browDownLeft || 0, map.browDownRight || 0);
     const jawOpen = map.jawOpen || 0;
     const smile = Math.max(map.mouthSmileLeft || 0, map.mouthSmileRight || 0);
-    const browY = 0.13 + browUp * 0.045 - browDown * 0.03;
+    const browY = 0.13 + browUp * 0.075 - browDown * 0.05;
     rig.leftBrow.position.y = browY;
     rig.rightBrow.position.y = browY;
-    rig.leftBrow.rotation.z = browDown * 0.25 - browUp * 0.12;
-    rig.rightBrow.rotation.z = -browDown * 0.25 + browUp * 0.12;
-    rig.mouth.scale.set(1.25 + smile * 0.45, 0.35 + jawOpen * 0.95, 0.5);
+    rig.leftBrow.rotation.z = browDown * 0.30 - browUp * 0.15;
+    rig.rightBrow.rotation.z = -browDown * 0.30 + browUp * 0.15;
+    rig.mouth.scale.set(1.20 + smile * 0.50, 0.18 + jawOpen * 2.0, 0.5);
   }
 
   // Arms & Articulated 3D Hands
