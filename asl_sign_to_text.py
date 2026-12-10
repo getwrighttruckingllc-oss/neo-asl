@@ -615,6 +615,12 @@ function update3DAvatar(hRes, fRes, pRes) {
           targetElbow = new THREE.Vector3((0.5 - poseElbow.x) * 2.6, (0.38 - poseElbow.y) * 1.9, 0.25 - (poseElbow.z || 0) * 1.0);
         }
       }
+      const upperDir = new THREE.Vector3().subVectors(targetElbow, sh);
+      const MAX_UPPER_LEN = 0.55;
+      if (upperDir.length() > MAX_UPPER_LEN) {
+        upperDir.setLength(MAX_UPPER_LEN);
+        targetElbow = sh.clone().add(upperDir);
+      }
 
       const jumpDist = targetWrist.distanceTo(side.smoothWrist);
       const alpha = (jumpDist > 0.65 && (nowMs - side.lastSeen) < 120) ? 0.20 : 0.55;
