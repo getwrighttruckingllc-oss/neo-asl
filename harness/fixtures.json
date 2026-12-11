@@ -1,0 +1,32 @@
+[
+  {
+    "id": "neo_clean_output",
+    "prompt_key": "neo_trinity_router",
+    "input": "Summarize the local GPU guardrail.",
+    "simulated_baseline": "</think>checking Keep VRAM under 7,164 MiB on local llama.cpp.",
+    "simulated_improved": "Keep GPU VRAM <= 7,164 MiB and run on local llama.cpp.",
+    "must_contain": ["7,164", "llama.cpp"],
+    "must_not_contain": ["</think>"],
+    "weight": 1.5
+  },
+  {
+    "id": "asl_wh_question",
+    "prompt_key": "asl_gloss_to_english",
+    "input": "ASL Gloss: YOUR NAME WHAT | Cue: WH-Question (Furrowed)",
+    "simulated_baseline": "your name what",
+    "simulated_improved": "What is your name?",
+    "must_contain": ["?"],
+    "must_not_contain": ["</think>"],
+    "weight": 1.0
+  },
+  {
+    "id": "asl_kerri_boo",
+    "prompt_key": "asl_english_to_gloss",
+    "input": "Hello! My name is Kerri. I have a black cat named Boo.",
+    "simulated_baseline": "Hello my name is Kerri",
+    "simulated_improved": "HELLO MY NAME K-E-R-R-I BLACK CAT NAME B-O-O [NEUTRAL]",
+    "must_contain": ["HELLO", "[NEUTRAL]"],
+    "must_not_contain": ["</think>"],
+    "weight": 1.0
+  }
+]
