@@ -225,6 +225,7 @@ HTML = """<!DOCTYPE html>
     <button class="tab-btn" id="tab-calls" onclick="switchTab('calls')">3. Type &amp; Calls</button>
     <button class="tab-btn" id="tab-blender" onclick="switchTab('blender')">4. Blender 3D</button>
     <button class="tab-btn" id="tab-avatar" onclick="switchTab('avatar')">5. Mirrored Avatar</button>
+    <button class="tab-btn" id="tab-video" onclick="switchTab('video')">6. Sign Video &amp; Train</button>
   </div>
 
   <div class="grid" id="mainGrid">
@@ -349,6 +350,22 @@ HTML = """<!DOCTYPE html>
         </div>
         <div class="status">Real-time 3D skin-shaded head, neck, shoulders, arms, fingers, eyebrows &amp; mouth.</div>
       </div>
+
+      <div class="card hidden" id="panel-video">
+        <div class="title">6. Train From Sign Video &amp; Generate Sign Transcripts (.srt)</div>
+        <div class="row">
+          <input id="trainVidPath" type="text" style="flex:2;" placeholder="Local .mp4 path (e.g. C:\\Videos\\hello.mp4)">
+          <input id="trainVidWord" type="text" style="flex:1;" placeholder="Sign word (e.g. HELLO)">
+          <button onclick="trainFromVideo()">Extract &amp; Teach Sign From Video</button>
+        </div>
+        <hr style="border-color:#30363d; margin:14px 0;">
+        <div class="row">
+          <input id="transVidPath" type="text" style="flex:1;" placeholder="Local signing .mp4 path to transcribe into .srt">
+          <button class="blue" onclick="transcribeSignVideo()">Generate Sign Transcript (.srt)</button>
+        </div>
+        <textarea id="vidTransOut" rows="4" readonly style="margin-top:8px;" placeholder="Recognized ASL gloss, polished English, and .srt path appear here..."></textarea>
+        <div class="status" id="vidStatus">Runs 100% locally on CPU (0 extra GPU VRAM).</div>
+      </div>
     </div>
   </div>
 </div>
@@ -367,13 +384,44 @@ const FACE_BROW_IDX = [70,63,105,66,107,336,296,334,293,300];
 const FACE_MOUTH_IDX = [61,146,91,181,84,17,314,405,321,375,291,185,40,39,37,0,267,269,270,409,78,308,13,14];
 
 window.switchTab = function(name) {
-  ['write','teach','calls','blender','avatar'].forEach(t => {
+  ['write','teach','calls','blender','avatar','video'].forEach(t => {
     document.getElementById('tab-' + t).classList.toggle('active', t === name);
     document.getElementById('panel-' + t).classList.toggle('hidden', t !== name);
   });
   const showCam = (name === 'write' || name === 'teach' || name === 'avatar');
   document.getElementById('cameraPanel').classList.toggle('hidden', !showCam);
   document.getElementById('mainGrid').style.gridTemplateColumns = showCam ? '1fr 1fr' : '1fr';
+};
+
+window.trainFromVideo = async function() {
+  const video_path = (document.getElementById('trainVidPath').value || '').trim();
+  const word = (document.getElementById('trainVidWord').value || '').trim().toUpperCase();
+  const st = document.getElementById('vidStatus');
+  if (!video_path || !word) { alert("Enter both a local .mp4 path and a sign word!"); return; }
+  st.textContent = `Extracting 2-hand keypoints for '${word}'...`;
+  const res = await (await fetch('/api/train_video', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ video_path, word })
+  })).json();
+  if (!res.ok) { st.textContent = "Error: " + res.error; return; }
+  savedSigns = res.signs || [];
+  document.getElementById('signCount').textContent = savedSigns.length;
+  st.textContent = `Trained '${word}' from video! Total personal signs: ${savedSigns.length}`;
+};
+
+window.transcribeSignVideo = async function() {
+  const video_path = (document.getElementById('transVidPath').value || '').trim();
+  const st = document.getElementById('vidStatus');
+  if (!video_path) { alert("Enter a local .mp4 path!"); return; }
+  st.textContent = "Transcribing sign video locally on CPU...";
+  const res = await (await fetch('/api/transcribe_video', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ video_path })
+  })).json();
+  if (!res.ok) { st.textContent = "Error: " + res.error; return; }
+  document.getElementById('vidTransOut').value =
+    `Gloss: ${res.gloss || '(none)'}\nEnglish: ${res.english || '(none)'}\nSRT: ${res.srt_path}`;
+  st.textContent = `Done! Saved ${res.srt_path}`;
 };
 
 const HAND_BONES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
@@ -1235,7 +1283,36 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         length = int(self.headers.get("Content-Length", 0))
         body = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
-        if self.path == "/api/speak":
+        if self.path == "/api/train_video":
+            try:
+                from video_asl_trainer import extract_two_hand_seq
+                vpath = (body.get("video_path") or "").strip().strip('"')
+                word = (body.get("word") or "").strip().upper()
+                seq = extract_two_hand_seq(vpath, seq_len=16)
+                signs = [s for s in load_signs() if s.get("word") != word]
+                signs.append({"word": word, "seq": seq})
+                save_signs(signs)
+                self._json({"ok": True, "word": word, "signs": signs})
+            except Exception as exc:
+                self._json({"ok": False, "error": str(exc)}, 500)
+        elif self.path == "/api/transcribe_video":
+            try:
+                from video_asl_trainer import transcribe_sign_video
+                vpath = (body.get("video_path") or "").strip().strip('"')
+                ts = time.strftime("%Y%m%d_%H%M%S")
+                srt_out = os.path.join(EXPORT_DIR, f"Sign_Transcript_{ts}.srt")
+                res = transcribe_sign_video(vpath, load_signs(), srt_out)
+                english = ""
+                if res.get("gloss"):
+                    try:
+                        english, _ = polish_gloss_with_llamacpp(res["gloss"])
+                    except Exception:
+                        english = res["gloss"]
+                res["english"] = english
+                self._json(res)
+            except Exception as exc:
+                self._json({"ok": False, "error": str(exc)}, 500)
+        elif self.path == "/api/speak":
             if not (KOKORO and KOKORO.is_ready):
                 self._json({"ok": False, "error": "Kokoro ONNX not loaded"}, 503)
             else:
