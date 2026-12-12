@@ -45,7 +45,7 @@ def call_local_llm(system_prompt: str, user_input: str, endpoint: str) -> str:
             {"role": "user", "content": user_input},
         ],
         "temperature": 0.2,
-        "max_tokens": 256,
+        "max_tokens": 512,
         "stream": False,
     }).encode("utf-8")
     creq = urllib.request.Request(
